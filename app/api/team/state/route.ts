@@ -1,167 +1,95 @@
 import { NextResponse } from 'next/server';
-import { createClient } from '@supabase/supabase-js';
-import { getFinalZoneRadius, type MapCheckpoint } from '@/lib/geo';
-
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
-
-type RawCheckpoint = MapCheckpoint & {
-  clue_text?: string | null;
-  reveals_checkpoint_id?: string | null;
-};
-
-function resolveAssignedCheckpoint(
-  orderEntry: string | number,
-  checkpointMap: Map<string, RawCheckpoint>
-): RawCheckpoint | undefined {
-  if (typeof orderEntry === 'string') {
-    return checkpointMap.get(orderEntry);
-  }
-  const paddedId = `CP${String(orderEntry).padStart(2, '0')}`;
-  return checkpointMap.get(paddedId) || checkpointMap.get(String(orderEntry));
-}
+import { getServiceSupabase, readCookieValue } from '@/lib/server-supabase';
+import type { PublicBeacon, UnlockedClue, ValidatedBeacon } from '@/lib/types';
 
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
-  const teamId = searchParams.get('teamId');
+  const teamId = searchParams.get('teamId') || readCookieValue(req, 'rallye_team_id');
 
   if (!teamId) {
-    return NextResponse.json({ error: 'teamId manquant.' }, { status: 400 });
+    return NextResponse.json({ error: 'Aucune équipe connectée.' }, { status: 401 });
   }
 
   try {
-    const [
-      { data: team, error: teamErr },
-      { data: scansData, error: scansErr },
-      { data: checkpointsData, error: cpErr },
-      { data: gameStateData },
-    ] = await Promise.all([
-      supabase
-        .from('teams')
-        .select('id, name, score, assigned_order')
-        .eq('id', teamId)
-        .single(),
-      supabase
-        .from('scans')
-        .select('id, checkpoint_id, scanned_at')
-        .eq('team_id', teamId)
-        .order('scanned_at', { ascending: false }),
-      supabase.from('checkpoints').select('*'),
-      supabase.from('game_state').select('*').limit(1).maybeSingle(),
-    ]);
+    const supabase = getServiceSupabase();
 
-    if (teamErr || !team) {
-      return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+    const [{ data: team, error: teamErr }, { data: beaconsData, error: bErr }, { data: cluesData, error: cErr }, { data: scansData, error: sErr }] =
+      await Promise.all([
+        supabase
+          .from('teams')
+          .select('id, name, current_step, beacon_order')
+          .eq('id', teamId)
+          .maybeSingle(),
+        supabase.from('beacons').select('id, name, latitude, longitude'),
+        supabase.from('clues').select('step_number, content').order('step_number', { ascending: true }),
+        supabase
+          .from('scans')
+          .select('beacon_id, step_number, scanned_at')
+          .eq('team_id', teamId)
+          .order('step_number', { ascending: true }),
+      ]);
+
+    if (teamErr) throw teamErr;
+    if (!team) {
+      const res = NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+      res.cookies.delete('rallye_team_id');
+      return res;
     }
-    if (scansErr) throw scansErr;
-    if (cpErr) throw cpErr;
+    if (bErr) throw bErr;
+    if (cErr) throw cErr;
+    if (sErr) throw sErr;
 
-    const allCheckpoints = (checkpointsData || []) as RawCheckpoint[];
-    const checkpointMap = new Map(allCheckpoints.map((cp) => [cp.id, cp]));
+    const beaconMap = new Map<string, PublicBeacon>(
+      ((beaconsData || []) as PublicBeacon[]).map((b) => [b.id, b])
+    );
+    const beaconOrder = Array.isArray(team.beacon_order) ? (team.beacon_order as string[]) : [];
+    const totalSteps = beaconOrder.length;
+    const currentStep = Math.min(Math.max(Number(team.current_step || 0), 0), totalSteps);
+    const isCompleted = totalSteps > 0 && currentStep >= totalSteps;
 
-    const validatedIds = new Set((scansData || []).map((s) => s.checkpoint_id));
-    const revealedIds = new Set<string>();
+    // Seule la balise correspondant à l'étape courante (current_step) est visible comme cible
+    let activeBeacon: PublicBeacon | null = null;
+    if (currentStep < totalSteps) {
+      const activeId = beaconOrder[currentStep];
+      activeBeacon = beaconMap.get(activeId) || null;
+    }
 
-    const validatedScans = (scansData || []).map((scan) => {
-      const cp = checkpointMap.get(scan.checkpoint_id) || null;
-      if (cp?.reveals_checkpoint_id) {
-        revealedIds.add(cp.reveals_checkpoint_id);
-      }
-      return {
-        id: scan.id,
-        checkpoint_id: scan.checkpoint_id,
-        scanned_at: scan.scanned_at,
-        checkpoints: cp
-          ? {
-              id: cp.id,
-              name: cp.name,
-              lat: cp.lat,
-              lng: cp.lng,
-              points: cp.points,
-              is_final: Boolean(cp.is_final),
-              is_public: cp.is_public,
-              clue_text: cp.clue_text ?? null,
-            }
-          : null,
-      };
-    });
-
-    const sanitize = (cp: RawCheckpoint): MapCheckpoint => ({
-      id: cp.id,
-      name: cp.name,
-      lat: cp.lat,
-      lng: cp.lng,
-      points: cp.points,
-      is_final: Boolean(cp.is_final),
-      is_public: cp.is_public,
-    });
-
-    // Balises publiques non encore validées (visibles dès le départ)
-    const publicCheckpoints = allCheckpoints
-      .filter((cp) => cp.is_public === true && !validatedIds.has(cp.id))
-      .map(sanitize);
-
-    // Balises privées débloquées via scan d'un QR/NFC lié, non encore validées
-    const revealedCheckpoints = allCheckpoints
-      .filter(
-        (cp) =>
-          cp.is_public !== true &&
-          revealedIds.has(cp.id) &&
-          !validatedIds.has(cp.id)
-      )
-      .map(sanitize);
-
-    // Prochaine cible indicative (assigned_order), uniquement si visible (publique, déjà révélée, ou colonne is_public absente)
-    let nextTarget: { lat: number; lng: number; name?: string } | null = null;
-    for (const entry of (team.assigned_order as Array<string | number> | null) || []) {
-      const candidate = resolveAssignedCheckpoint(entry, checkpointMap);
-      if (!candidate || validatedIds.has(candidate.id) || candidate.is_final) continue;
-      const isVisibleToTeam =
-        candidate.is_public === undefined ||
-        candidate.is_public === true ||
-        revealedIds.has(candidate.id);
-      if (isVisibleToTeam) {
-        nextTarget = { lat: candidate.lat, lng: candidate.lng, name: candidate.name };
-        break;
+    // Balises déjà validées (étapes 1..currentStep)
+    const scanByStep = new Map<number, string>(
+      (scansData || []).map((s) => [Number(s.step_number), String(s.scanned_at)])
+    );
+    const validatedBeacons: ValidatedBeacon[] = [];
+    for (let i = 0; i < currentStep; i++) {
+      const b = beaconMap.get(beaconOrder[i]);
+      if (b) {
+        validatedBeacons.push({
+          ...b,
+          step_number: i + 1,
+          scanned_at: scanByStep.get(i + 1),
+        });
       }
     }
 
-    const isFrozen = Boolean(gameStateData?.is_frozen);
-    const isFinalUnlocked = Boolean(
-      gameStateData?.is_final_unlocked ?? gameStateData?.sprint_final
+    // Indices débloqués : strictement ceux dont step_number <= currentStep
+    const unlockedClues: UnlockedClue[] = ((cluesData || []) as UnlockedClue[]).filter(
+      (c) => c.step_number >= 1 && c.step_number <= currentStep
     );
 
-    const finalCheckpoint = allCheckpoints.find((cp) => cp.is_final);
-    const regularValidatedCount = validatedScans.filter(
-      (s) => s.checkpoints && !s.checkpoints.is_final
-    ).length;
-
-    const finalZone =
-      isFinalUnlocked && finalCheckpoint
-        ? {
-            lat: finalCheckpoint.lat,
-            lng: finalCheckpoint.lng,
-            radius: getFinalZoneRadius(regularValidatedCount),
-          }
-        : null;
-
     return NextResponse.json({
-      team,
-      validatedScans,
-      publicCheckpoints,
-      revealedCheckpoints,
-      nextTarget,
-      finalZone,
-      gameState: {
-        is_frozen: isFrozen,
-        is_final_unlocked: isFinalUnlocked,
+      team: {
+        id: team.id,
+        name: team.name,
+        current_step: currentStep,
+        total_steps: totalSteps,
       },
+      activeBeacon,
+      validatedBeacons,
+      unlockedClues,
+      isCompleted,
     });
   } catch {
     return NextResponse.json(
-      { error: 'Erreur lors du chargement de la session équipe.' },
+      { error: "Impossible de charger l'état de l'équipe." },
       { status: 500 }
     );
   }

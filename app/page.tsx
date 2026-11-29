@@ -1,182 +1,197 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { useCallback, useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
-import { supabase } from '@/lib/supabase';
-import type { MapCheckpoint, TargetZone } from '@/lib/geo';
+import type { TeamStateResponse } from '@/lib/types';
 
 const SkiMap = dynamic(() => import('@/components/SkiMap'), { ssr: false });
-
-type Team = {
-  id: string;
-  name: string;
-  score: number;
-  assigned_order?: Array<string | number> | null;
-};
-
-type ScanRecord = {
-  id: string;
-  checkpoint_id: string;
-  scanned_at: string;
-  checkpoints: (MapCheckpoint & { clue_text?: string | null }) | null;
-};
 
 function HomeContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
 
-  const [team, setTeam] = useState<Team | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [teamName, setTeamName] = useState('');
-  const [pinCode, setPinCode] = useState('');
-  const [loginError, setLoginError] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [submittingAuth, setSubmittingAuth] = useState(false);
+
   const [loading, setLoading] = useState(true);
+  const [teamState, setTeamState] = useState<TeamStateResponse | null>(null);
 
-  const [validatedScans, setValidatedScans] = useState<ScanRecord[]>([]);
-  const [publicCheckpoints, setPublicCheckpoints] = useState<MapCheckpoint[]>([]);
-  const [revealedCheckpoints, setRevealedCheckpoints] = useState<MapCheckpoint[]>([]);
-  const [nextTarget, setNextTarget] = useState<{ lat: number; lng: number; name?: string } | null>(
-    null
-  );
-  const [finalZone, setFinalZone] = useState<TargetZone | null>(null);
-  const [sprintFinalActive, setSprintFinalActive] = useState(false);
-  const [isFrozen, setIsFrozen] = useState(false);
+  // Accès Admin discret
+  const [showAdminForm, setShowAdminForm] = useState(false);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminError, setAdminError] = useState('');
+  const [checkingAdmin, setCheckingAdmin] = useState(false);
 
-  const [manualCode, setManualCode] = useState('');
-  const [manualMsg, setManualMsg] = useState('');
-
-  const fetchTeamData = async (teamId: string) => {
+  const loadTeamState = useCallback(async (teamId?: string | null) => {
     try {
-      const res = await fetch(`/api/team/state?teamId=${encodeURIComponent(teamId)}`);
+      const url = teamId
+        ? `/api/team/state?teamId=${encodeURIComponent(teamId)}`
+        : '/api/team/state';
+      const res = await fetch(url);
       if (!res.ok) {
-        if (res.status === 404) {
-          localStorage.removeItem('cse_team_id');
-          setTeam(null);
+        if (res.status === 401 || res.status === 404) {
+          localStorage.removeItem('rallye_team_id');
+          setTeamState(null);
         }
         return;
       }
-
-      const data = await res.json();
-      setTeam(data.team as Team);
-      setValidatedScans((data.validatedScans || []) as ScanRecord[]);
-      setPublicCheckpoints((data.publicCheckpoints || []) as MapCheckpoint[]);
-      setRevealedCheckpoints((data.revealedCheckpoints || []) as MapCheckpoint[]);
-      setNextTarget(data.nextTarget || null);
-      setFinalZone(data.finalZone || null);
-      setIsFrozen(Boolean(data.gameState?.is_frozen));
-      setSprintFinalActive(Boolean(data.gameState?.is_final_unlocked));
+      const data = (await res.json()) as TeamStateResponse;
+      localStorage.setItem('rallye_team_id', data.team.id);
+      setTeamState(data);
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  // Charger l'équipe depuis le localStorage au démarrage
   useEffect(() => {
     let active = true;
     (async () => {
       await Promise.resolve();
       if (!active) return;
-      const savedId = localStorage.getItem('cse_team_id');
-      if (savedId) {
-        await fetchTeamData(savedId);
-      } else if (active) {
-        setLoading(false);
-      }
+      const savedId = localStorage.getItem('rallye_team_id');
+      await loadTeamState(savedId);
     })();
     return () => {
       active = false;
     };
-  }, []);
+  }, [loadTeamState]);
 
-  // Synchronisation automatique des scans hors-ligne dès le retour de la 4G
-  useEffect(() => {
-    const syncOffline = async () => {
-      const raw = localStorage.getItem('cse_offline_scans');
-      if (!raw) return;
-      const queue = JSON.parse(raw);
-      if (queue.length === 0) return;
+  const handleTeamAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthError('');
+    setSubmittingAuth(true);
 
-      const remaining = [];
-      for (const item of queue) {
-        try {
-          const res = await fetch('/api/validate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(item),
-          });
-          if (!res.ok && res.status >= 500) remaining.push(item);
-        } catch {
-          remaining.push(item);
-        }
+    try {
+      const res = await fetch('/api/team/auth', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          mode: authMode,
+          name: teamName.trim(),
+          password,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setAuthError(data.error || 'Connexion impossible.');
+        return;
       }
-      localStorage.setItem('cse_offline_scans', JSON.stringify(remaining));
-      const savedId = localStorage.getItem('cse_team_id');
-      if (savedId) fetchTeamData(savedId);
-    };
 
-    window.addEventListener('online', syncOffline);
-    syncOffline();
-    return () => window.removeEventListener('online', syncOffline);
-  }, []);
+      localStorage.setItem('rallye_team_id', data.team.id);
+      const redirect = searchParams.get('redirect');
+      if (redirect && redirect.startsWith('/')) {
+        router.push(redirect);
+        return;
+      }
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError('');
-
-    const { data, error } = await supabase
-      .from('teams')
-      .select('id')
-      .ilike('name', teamName.trim())
-      .eq('pin_code', pinCode.trim())
-      .single();
-
-    if (error || !data) {
-      setLoginError('Nom d’équipe ou code PIN incorrect.');
-      return;
-    }
-
-    localStorage.setItem('cse_team_id', data.id);
-    const redirect = searchParams.get('redirect');
-    if (redirect) {
-      router.push(redirect);
-    } else {
-      fetchTeamData(data.id);
+      setLoading(true);
+      await loadTeamState(data.team.id);
+    } catch {
+      setAuthError('Erreur réseau. Réessaie.');
+    } finally {
+      setSubmittingAuth(false);
     }
   };
 
-  const handleManualCodeSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualCode.trim() || !team) return;
-    setManualMsg('Acquisition GPS...');
-
-    navigator.geolocation.getCurrentPosition(
-      async (pos) => {
-        const res = await fetch('/api/validate', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            teamId: team.id,
-            backupCode: manualCode.trim(),
-            lat: pos.coords.latitude,
-            lng: pos.coords.longitude,
-          }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          setManualMsg(`❌ ${data.error}`);
-        } else {
-          const unlockedMsg = data.revealedCheckpoint
-            ? ` 🔓 Balise révélée : ${data.revealedCheckpoint.name} !`
-            : '';
-          setManualMsg(`✅ +${data.points} pts ! Indice débloqué.${unlockedMsg}`);
-          setManualCode('');
-          fetchTeamData(team.id);
-        }
-      },
-      () => setManualMsg('❌ Active le GPS pour valider le code.'),
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
+  const handleLogout = async () => {
+    localStorage.removeItem('rallye_team_id');
+    await fetch('/api/team/auth', { method: 'DELETE' });
+    setTeamState(null);
+    setTeamName('');
+    setPassword('');
   };
+
+  const handleAdminLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAdminError('');
+    setCheckingAdmin(true);
+
+    try {
+      const expectedLocal = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin2026';
+      if (adminPassword !== expectedLocal) {
+        setAdminError('Mot de passe admin incorrect.');
+        return;
+      }
+
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': adminPassword,
+        },
+        body: JSON.stringify({ action: 'verify_auth' }),
+      });
+
+      if (!res.ok) {
+        setAdminError('Mot de passe admin refusé par le serveur.');
+        return;
+      }
+
+      sessionStorage.setItem('rallye_admin_auth', 'true');
+      sessionStorage.setItem('rallye_admin_password', adminPassword);
+      router.push('/admin');
+    } catch {
+      setAdminError('Erreur réseau lors de la connexion admin.');
+    } finally {
+      setCheckingAdmin(false);
+    }
+  };
+
+  const AdminAccessSection = (
+    <section className="mt-8 pt-6 border-t border-slate-800/70">
+      {!showAdminForm ? (
+        <div className="text-center">
+          <button
+            type="button"
+            onClick={() => setShowAdminForm(true)}
+            className="text-xs text-slate-500 hover:text-slate-300 transition"
+          >
+            Accès Admin
+          </button>
+        </div>
+      ) : (
+        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+              Accès Admin
+            </h2>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAdminForm(false);
+                setAdminError('');
+              }}
+              className="text-xs text-slate-500 hover:text-white"
+            >
+              ✕
+            </button>
+          </div>
+          <form onSubmit={handleAdminLogin} className="flex gap-2">
+            <input
+              type="password"
+              required
+              value={adminPassword}
+              onChange={(e) => setAdminPassword(e.target.value)}
+              placeholder="Mot de passe admin"
+              className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-blue-500 outline-none"
+            />
+            <button
+              type="submit"
+              disabled={checkingAdmin}
+              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-xl text-xs font-semibold transition"
+            >
+              {checkingAdmin ? '...' : 'Connexion Admin'}
+            </button>
+          </form>
+          {adminError && <p className="text-xs text-red-400">{adminError}</p>}
+        </div>
+      )}
+    </section>
+  );
 
   if (loading) {
     return (
@@ -186,213 +201,241 @@ function HomeContent() {
     );
   }
 
-  // ÉCRAN DE CONNEXION
-  if (!team) {
+  // ÉCRAN CONNEXION / INSCRIPTION ÉQUIPE
+  if (!teamState) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex flex-col justify-center p-6">
-        <div className="max-w-sm w-full mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-          <div className="text-center mb-6">
-            <span className="text-3xl">🎿🍺</span>
-            <h1 className="text-2xl font-bold mt-2">Rallye des Neiges</h1>
-            <p className="text-slate-400 text-sm">San Sicario — Chasse au Fût CSE</p>
+        <div className="max-w-sm w-full mx-auto">
+          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+            <div className="text-center mb-6">
+              <span className="text-3xl">🎿🍺</span>
+              <h1 className="text-2xl font-bold mt-2">Rallye des Neiges</h1>
+              <p className="text-slate-400 text-sm">San Sicario — Chasse au Fût CSE</p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('login');
+                  setAuthError('');
+                }}
+                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                  authMode === 'login'
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Se connecter
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthMode('register');
+                  setAuthError('');
+                }}
+                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                  authMode === 'register'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-400 hover:text-white'
+                }`}
+              >
+                Créer une équipe
+              </button>
+            </div>
+
+            <form onSubmit={handleTeamAuth} className="space-y-4">
+              <div>
+                <label className="block text-xs uppercase text-slate-400 mb-1">
+                  Nom d&apos;équipe
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  value={teamName}
+                  onChange={(e) => setTeamName(e.target.value)}
+                  placeholder="Ex: Les Bronzés"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-blue-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs uppercase text-slate-400 mb-1">
+                  Mot de passe
+                </label>
+                <input
+                  type="password"
+                  required
+                  minLength={2}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-blue-500 outline-none"
+                />
+              </div>
+
+              {authError && <p className="text-red-400 text-sm">{authError}</p>}
+
+              <button
+                type="submit"
+                disabled={submittingAuth}
+                className={`w-full py-3 rounded-xl font-bold transition disabled:opacity-50 ${
+                  authMode === 'register'
+                    ? 'bg-emerald-600 hover:bg-emerald-500'
+                    : 'bg-blue-600 hover:bg-blue-500'
+                }`}
+              >
+                {submittingAuth
+                  ? 'Chargement...'
+                  : authMode === 'register'
+                    ? 'Créer et rejoindre la course'
+                    : 'Rejoindre la course'}
+              </button>
+            </form>
           </div>
 
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs uppercase text-slate-400 mb-1">Nom d&apos;équipe</label>
-              <input
-                type="text"
-                required
-                value={teamName}
-                onChange={(e) => setTeamName(e.target.value)}
-                placeholder="Ex: Les Bronzés"
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-blue-500 outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs uppercase text-slate-400 mb-1">Code PIN (4 chiffres)</label>
-              <input
-                type="password"
-                inputMode="numeric"
-                required
-                value={pinCode}
-                onChange={(e) => setPinCode(e.target.value)}
-                placeholder="••••"
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-blue-500 outline-none"
-              />
-            </div>
-
-            {loginError && <p className="text-red-400 text-sm">{loginError}</p>}
-
-            <button
-              type="submit"
-              className="w-full py-3 bg-blue-600 hover:bg-blue-500 rounded-xl font-bold transition"
-            >
-              Rejoindre la course
-            </button>
-          </form>
+          {AdminAccessSection}
         </div>
       </div>
     );
   }
 
-  const validatedCheckpoints = validatedScans
-    .map((s) => s.checkpoints)
-    .filter((cp): cp is MapCheckpoint & { clue_text?: string | null } => Boolean(cp));
+  // TABLEAU DE BORD ÉQUIPE
+  const { team, activeBeacon, validatedBeacons, unlockedClues, isCompleted } = teamState;
+  const activeHasCoords =
+    activeBeacon &&
+    typeof activeBeacon.latitude === 'number' &&
+    typeof activeBeacon.longitude === 'number';
 
   return (
     <div className="min-h-screen bg-slate-950 text-white pb-12">
-      {/* Header Score */}
       <header className="bg-slate-900 border-b border-slate-800 px-5 py-4 flex justify-between items-center sticky top-0 z-20">
         <div>
           <h1 className="font-bold text-lg leading-tight">{team.name}</h1>
-          <p className="text-xs text-slate-400">{validatedScans.length} balise(s) validée(s)</p>
+          <p className="text-xs text-slate-400">
+            Progression : {team.current_step} / {team.total_steps} balise(s)
+          </p>
         </div>
-        <div className="bg-amber-500/20 border border-amber-500/40 px-3 py-1.5 rounded-xl text-amber-300 font-bold">
-          {team.score} pts
+        <div className="bg-blue-500/15 border border-blue-500/40 px-3 py-1.5 rounded-xl text-blue-300 text-sm font-bold">
+          {team.total_steps > 0
+            ? `${Math.round((team.current_step / team.total_steps) * 100)}%`
+            : 'En attente'}
         </div>
       </header>
 
       <main className="max-w-md mx-auto p-4 space-y-6">
-        {isFrozen && (
-          <div className="bg-sky-500/15 border border-sky-500/40 rounded-2xl p-3.5 text-sm text-sky-200">
-            ⏸️ <strong>Freeze de midi en cours :</strong> les scans et validations sont temporairement
-            suspendus. Profite de la pause !
-          </div>
-        )}
-
-        {sprintFinalActive && (
-          <div className="bg-orange-500/15 border border-orange-500/40 rounded-2xl p-3.5 text-sm text-orange-200">
-            🔥 <strong>Sprint Final activé !</strong> Rejoins le cercle orange sur la carte pour trouver
-            le fût{finalZone ? ` (rayon : ${finalZone.radius}m)` : ''}.
-          </div>
-        )}
+        {/* Objectif actuel */}
+        <section>
+          {team.total_steps === 0 ? (
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-sm text-slate-300">
+              ⏳ <strong>Parcours en attente :</strong> l&apos;organisateur n&apos;a pas encore
+              généré les parcours des équipes.
+            </div>
+          ) : isCompleted ? (
+            <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-4 text-sm text-emerald-200">
+              🏁 <strong>Parcours terminé !</strong> Vous avez validé toutes les balises (
+              {team.total_steps}/{team.total_steps}). Utilisez vos indices ci-dessous pour trouver
+              le fût !
+            </div>
+          ) : activeBeacon ? (
+            <div className="bg-orange-500/15 border border-orange-500/40 rounded-2xl p-4 space-y-1">
+              <p className="text-xs uppercase tracking-wider text-orange-300 font-semibold">
+                🎯 Objectif actuel (Étape {team.current_step + 1} / {team.total_steps})
+              </p>
+              <p className="text-base font-bold text-white">{activeBeacon.name}</p>
+              {activeHasCoords ? (
+                <p className="text-xs font-mono text-orange-200">
+                  GPS : {activeBeacon.latitude!.toFixed(5)}, {activeBeacon.longitude!.toFixed(5)}
+                </p>
+              ) : (
+                <p className="text-xs text-amber-200">
+                  ⏳ Coordonnées GPS en attente — approche ton téléphone de la puce NFC ou scanne le
+                  QR Code sur place.
+                </p>
+              )}
+            </div>
+          ) : null}
+        </section>
 
         {/* Carte Interactive */}
         <section>
-          <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-2">
-            Carte du domaine (San Sicario)
-          </h2>
-          <SkiMap
-            validatedCheckpoints={validatedCheckpoints}
-            publicCheckpoints={publicCheckpoints}
-            revealedCheckpoints={revealedCheckpoints}
-            nextTarget={nextTarget}
-            finalZone={finalZone}
-          />
-        </section>
-
-        {/* Balises privées révélées par un QR/NFC */}
-        {revealedCheckpoints.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs uppercase tracking-wider text-purple-300 font-semibold">
-              🔓 Localisation(s) privée(s) révélée(s) ({revealedCheckpoints.length})
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
+              Carte du domaine (San Sicario)
             </h2>
-            {revealedCheckpoints.map((cp) => (
-              <div
-                key={cp.id}
-                className="bg-purple-500/15 border border-purple-500/40 rounded-2xl p-4 space-y-1"
-              >
-                <div className="flex justify-between items-center text-sm font-bold text-purple-200">
-                  <span>{cp.name}</span>
-                  <span>+{cp.points} pts</span>
-                </div>
-                <p className="text-xs font-mono text-purple-300">
-                  GPS : {cp.lat.toFixed(6)}, {cp.lng.toFixed(6)}
-                </p>
-                <p className="text-xs text-slate-300">
-                  Rends-toi sur place et scanne la balise pour valider !
-                </p>
-              </div>
-            ))}
-          </section>
-        )}
-
-        {/* Balises publiques visibles */}
-        {publicCheckpoints.length > 0 && (
-          <section className="space-y-2">
-            <h2 className="text-xs uppercase tracking-wider text-emerald-300 font-semibold">
-              🌍 Balise(s) publique(s) de départ ({publicCheckpoints.length})
-            </h2>
-            {publicCheckpoints.map((cp) => (
-              <div
-                key={cp.id}
-                className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-3.5 flex justify-between items-center"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-emerald-200">{cp.name}</p>
-                  <p className="text-[11px] font-mono text-slate-400">
-                    {cp.lat.toFixed(5)}, {cp.lng.toFixed(5)}
-                  </p>
-                </div>
-                <span className="text-xs font-bold text-emerald-300">+{cp.points} pts</span>
-              </div>
-            ))}
-          </section>
-        )}
-
-        {/* Code de secours manuel */}
-        <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
-          <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-2">
-            Puce NFC / QR illisible ? Entre le code :
-          </h2>
-          <form onSubmit={handleManualCodeSubmit} className="flex gap-2">
-            <input
-              type="text"
-              maxLength={6}
-              value={manualCode}
-              onChange={(e) => setManualCode(e.target.value.toUpperCase())}
-              placeholder="Ex: SKI4"
-              className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 uppercase font-mono text-center tracking-widest"
-            />
             <button
-              type="submit"
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl font-semibold text-sm"
+              type="button"
+              onClick={() => loadTeamState(team.id)}
+              className="text-xs text-blue-400 hover:text-blue-300"
             >
-              Valider
+              🔄 Actualiser
             </button>
-          </form>
-          {manualMsg && <p className="text-xs mt-2 text-slate-300">{manualMsg}</p>}
+          </div>
+          <SkiMap activeBeacon={activeBeacon} validatedBeacons={validatedBeacons} />
         </section>
 
-        {/* Indices débloqués */}
+        {/* Indices débloqués par étape */}
         <section className="space-y-3">
           <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
-            Indices débloqués ({validatedScans.length})
+            Indices débloqués ({unlockedClues.length})
           </h2>
-          {validatedScans.length === 0 ? (
+          {unlockedClues.length === 0 ? (
             <div className="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-5 text-center text-sm text-slate-400">
-              Scanne ta première balise NFC ou QR code sur les pistes pour débloquer un indice vers
-              le fût !
+              Scanne ta 1ère balise (puce NFC ou QR Code) pour débloquer l&apos;Indice n°1 et
+              révéler la balise suivante !
             </div>
           ) : (
-            validatedScans.map((scan) => (
+            unlockedClues.map((clue) => (
               <div
-                key={scan.id}
+                key={clue.step_number}
                 className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-1"
               >
-                <div className="flex justify-between text-xs text-slate-400">
-                  <span className="font-semibold text-blue-400">{scan.checkpoints?.name}</span>
-                  <span>+{scan.checkpoints?.points} pts</span>
-                </div>
-                <p className="text-sm text-slate-100">{scan.checkpoints?.clue_text}</p>
+                <p className="text-xs font-semibold text-amber-400 uppercase tracking-wider">
+                  Indice n°{clue.step_number}
+                </p>
+                <p className="text-sm text-slate-100">{clue.content}</p>
               </div>
             ))
           )}
         </section>
 
-        <div className="pt-4 text-center">
+        {/* Balises validées */}
+        {validatedBeacons.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
+              Balises validées ({validatedBeacons.length})
+            </h2>
+            <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800">
+              {validatedBeacons.map((b) => (
+                <div key={b.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
+                  <span className="text-emerald-300 font-medium">
+                    ✅ Étape {b.step_number} — {b.name}
+                  </span>
+                  {b.scanned_at && (
+                    <span className="text-slate-500">
+                      {new Date(b.scanned_at).toLocaleTimeString('fr-FR', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          </section>
+        )}
+
+        <div className="pt-2 text-center">
           <button
             type="button"
-            onClick={() => {
-              localStorage.removeItem('cse_team_id');
-              setTeam(null);
-            }}
-            className="text-xs text-slate-500 underline"
+            onClick={handleLogout}
+            className="text-xs text-slate-500 underline hover:text-slate-300"
           >
-            Changer d&apos;équipe
+            Changer d&apos;équipe / Déconnexion
           </button>
         </div>
+
+        {AdminAccessSection}
       </main>
     </div>
   );
@@ -400,7 +443,9 @@ function HomeContent() {
 
 export default function HomePage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-950 text-white p-6">Chargement...</div>}>
+    <Suspense
+      fallback={<div className="min-h-screen bg-slate-950 text-white p-6">Chargement...</div>}
+    >
       <HomeContent />
     </Suspense>
   );

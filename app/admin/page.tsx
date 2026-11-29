@@ -1,193 +1,114 @@
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
-import { supabase } from '@/lib/supabase';
+import { useRouter } from 'next/navigation';
 import AdminQrModal from '@/components/AdminQrModal';
-
-type AdminCheckpoint = {
-  id: string;
-  name: string;
-  lat: number;
-  lng: number;
-  points: number;
-  secret_token: string;
-  backup_code?: string;
-  clue_text?: string;
-  is_final?: boolean;
-  is_public?: boolean;
-  reveals_checkpoint_id?: string | null;
-};
-
-type AdminTeam = {
-  id: string;
-  name: string;
-  score: number;
-  pin_code?: string;
-};
-
-type RecentScan = {
-  id: string;
-  scanned_at: string;
-  distance_meters: number;
-  team_id: string;
-  checkpoint_id: string;
-  teams: { name: string } | null;
-  checkpoints: { name: string; points: number } | null;
-};
-
-type GameState = {
-  id?: number;
-  is_frozen: boolean;
-  is_final_unlocked: boolean;
-};
-
-const EMPTY_FORM = {
-  name: '',
-  lat: '',
-  lng: '',
-  points: '100',
-  backup_code: '',
-  clue_text: '',
-  is_public: true,
-  is_final: false,
-  reveals_checkpoint_id: '',
-};
+import type { AdminBeacon, AdminClue, AdminTeam } from '@/lib/types';
 
 export default function AdminPage() {
-  const [pinInput, setPinInput] = useState('');
-  const [adminPin, setAdminPin] = useState<string | null>(null);
-  const [authError, setAuthError] = useState('');
+  const router = useRouter();
 
-  const [activeTab, setActiveTab] = useState<'checkpoints' | 'live'>('checkpoints');
-  const [loading, setLoading] = useState(false);
+  const [adminPassword, setAdminPassword] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  const [checkpoints, setCheckpoints] = useState<AdminCheckpoint[]>([]);
+  const [beacons, setBeacons] = useState<AdminBeacon[]>([]);
+  const [clues, setClues] = useState<AdminClue[]>([]);
   const [teams, setTeams] = useState<AdminTeam[]>([]);
-  const [recentScans, setRecentScans] = useState<RecentScan[]>([]);
-  const [gameState, setGameState] = useState<GameState>({
-    is_frozen: false,
-    is_final_unlocked: false,
-  });
-  const [gameStateTableMissing, setGameStateTableMissing] = useState(false);
-  const [visibilityColumnsMissing, setVisibilityColumnsMissing] = useState(false);
 
-  const [calibratingId, setCalibratingId] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [qrTarget, setQrTarget] = useState<AdminCheckpoint | null>(null);
+  // Bloc 1 : Création & édition GPS des balises
+  const [newBeaconName, setNewBeaconName] = useState('');
+  const [newBeaconLat, setNewBeaconLat] = useState('');
+  const [newBeaconLng, setNewBeaconLng] = useState('');
+  const [creatingBeacon, setCreatingBeacon] = useState(false);
+  const [gpsEdits, setGpsEdits] = useState<Record<string, { lat: string; lng: string }>>({});
+  const [qrBeacon, setQrBeacon] = useState<AdminBeacon | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  const applyAdminPayload = (data: {
-    checkpoints?: AdminCheckpoint[];
-    teams?: AdminTeam[];
-    recentScans?: RecentScan[];
-    gameState?: GameState;
-    gameStateTableMissing?: boolean;
-    visibilityColumnsMissing?: boolean;
-  }) => {
-    setCheckpoints(data.checkpoints || []);
-    setTeams(data.teams || []);
-    setRecentScans(data.recentScans || []);
-    setGameState(data.gameState || { is_frozen: false, is_final_unlocked: false });
-    setGameStateTableMissing(Boolean(data.gameStateTableMissing));
-    setVisibilityColumnsMissing(Boolean(data.visibilityColumnsMissing));
-  };
+  // Bloc 2 : Création & édition des indices
+  const [newClueContent, setNewClueContent] = useState('');
+  const [creatingClue, setCreatingClue] = useState(false);
+  const [clueEdits, setClueEdits] = useState<Record<string, string>>({});
 
-  const fetchAdminData = useCallback(async (pin: string) => {
-    try {
-      const res = await fetch('/api/admin', {
-        headers: { 'x-admin-pin': pin },
-      });
-      if (res.status === 401) {
-        sessionStorage.removeItem('cse_admin_pin');
-        setAdminPin(null);
-        setAuthError('Code PIN administrateur incorrect.');
+  // Bloc 3 : Génération des parcours
+  const [generatingRoutes, setGeneratingRoutes] = useState(false);
+
+  const fetchAdminData = useCallback(
+    async (pwd: string) => {
+      try {
+        const res = await fetch('/api/admin', {
+          headers: { 'x-admin-password': pwd },
+        });
+        if (res.status === 401) {
+          sessionStorage.removeItem('rallye_admin_auth');
+          sessionStorage.removeItem('rallye_admin_password');
+          router.replace('/');
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          setStatusMsg(`❌ ${data.error || 'Erreur de chargement'}`);
+          return;
+        }
+
+        const loadedBeacons = (data.beacons || []) as AdminBeacon[];
+        const loadedClues = (data.clues || []) as AdminClue[];
+        setBeacons(loadedBeacons);
+        setClues(loadedClues);
+        setTeams((data.teams || []) as AdminTeam[]);
+
+        const nextGps: Record<string, { lat: string; lng: string }> = {};
+        for (const b of loadedBeacons) {
+          nextGps[b.id] = {
+            lat: b.latitude != null ? String(b.latitude) : '',
+            lng: b.longitude != null ? String(b.longitude) : '',
+          };
+        }
+        setGpsEdits(nextGps);
+
+        const nextClues: Record<string, string> = {};
+        for (const c of loadedClues) {
+          nextClues[c.id] = c.content;
+        }
+        setClueEdits(nextClues);
+      } catch {
+        setStatusMsg('❌ Impossible de contacter le serveur.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [router]
+  );
+
+  // Protection de la route /admin : redirige vers '/' si non authentifié
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      await Promise.resolve();
+      if (!active) return;
+
+      const isAuthed = sessionStorage.getItem('rallye_admin_auth') === 'true';
+      const pwd = sessionStorage.getItem('rallye_admin_password');
+
+      if (!isAuthed || !pwd) {
+        router.replace('/');
         return;
       }
-      const data = await res.json();
-      if (!res.ok) {
-        setStatusMsg(`❌ ${data.error || 'Erreur de chargement'}`);
-        return;
-      }
-      setAdminPin(pin);
-      applyAdminPayload(data);
-    } catch {
-      setStatusMsg('❌ Impossible de contacter le serveur.');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
 
-  useEffect(() => {
-    const savedPin = sessionStorage.getItem('cse_admin_pin');
-    if (!savedPin) return;
-    queueMicrotask(() => {
-      void fetchAdminData(savedPin);
-    });
-  }, [fetchAdminData]);
-
-  // Abonnement Supabase Realtime pour le classement et les scans en direct
-  useEffect(() => {
-    if (!adminPin) return;
-
-    const channel = supabase
-      .channel('admin-live-board')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'scans' }, () => {
-        fetchAdminData(adminPin);
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'teams' }, () => {
-        fetchAdminData(adminPin);
-      })
-      .subscribe();
+      setAdminPassword(pwd);
+      await fetchAdminData(pwd);
+    })();
 
     return () => {
-      supabase.removeChannel(channel);
+      active = false;
     };
-  }, [adminPin, fetchAdminData]);
+  }, [fetchAdminData, router]);
 
-  const handleLogin = async (e: React.FormEvent) => {
+  // --- BLOC 1 : BALISES ---
+  const handleCreateBeacon = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthError('');
-    const trimmed = pinInput.trim();
-    if (!trimmed) return;
-
-    const res = await fetch('/api/admin', {
-      headers: { 'x-admin-pin': trimmed },
-    });
-
-    if (res.status === 401) {
-      setAuthError('Code PIN administrateur incorrect.');
-      return;
-    }
-
-    sessionStorage.setItem('cse_admin_pin', trimmed);
-    setAdminPin(trimmed);
-    const data = await res.json();
-    applyAdminPayload(data);
-  };
-
-  const fillFormWithCurrentGps = () => {
-    if (!navigator.geolocation) {
-      setStatusMsg('❌ Géolocalisation indisponible sur cet appareil.');
-      return;
-    }
-    setStatusMsg('📡 Acquisition de ta position GPS actuelle...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude.toFixed(6);
-        const lng = pos.coords.longitude.toFixed(6);
-        setForm((prev) => ({ ...prev, lat, lng }));
-        setStatusMsg(`✅ Coordonnées GPS remplies (${lat}, ${lng} — ±${Math.round(pos.coords.accuracy)}m)`);
-      },
-      () => setStatusMsg('❌ Impossible de récupérer ta position GPS.'),
-      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
-    );
-  };
-
-  const handleCreateCheckpoint = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!adminPin) return;
-    setCreating(true);
+    if (!adminPassword || !newBeaconName.trim()) return;
+    setCreatingBeacon(true);
     setStatusMsg(null);
 
     try {
@@ -195,18 +116,13 @@ export default function AdminPage() {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-admin-pin': adminPin,
+          'x-admin-password': adminPassword,
         },
         body: JSON.stringify({
-          name: form.name,
-          lat: Number(form.lat),
-          lng: Number(form.lng),
-          points: Number(form.points || 100),
-          backup_code: form.backup_code || undefined,
-          clue_text: form.clue_text,
-          is_public: form.is_public,
-          is_final: form.is_final,
-          reveals_checkpoint_id: form.reveals_checkpoint_id || null,
+          action: 'create_beacon',
+          name: newBeaconName.trim(),
+          latitude: newBeaconLat.trim() === '' ? null : Number(newBeaconLat),
+          longitude: newBeaconLng.trim() === '' ? null : Number(newBeaconLng),
         }),
       });
       const data = await res.json();
@@ -215,147 +131,131 @@ export default function AdminPage() {
         return;
       }
 
-      setCheckpoints((prev) => [...prev, data.checkpoint]);
-      setForm(EMPTY_FORM);
-      setStatusMsg(
-        `✅ Balise "${data.checkpoint.name}" enregistrée (${data.checkpoint.is_public ? 'Publique' : 'Privée'}) !`
-      );
-    } catch {
-      setStatusMsg('❌ Erreur réseau lors de la création.');
+      setNewBeaconName('');
+      setNewBeaconLat('');
+      setNewBeaconLng('');
+      setStatusMsg(`✅ Balise "${data.beacon.name}" ajoutée.`);
+      await fetchAdminData(adminPassword);
     } finally {
-      setCreating(false);
+      setCreatingBeacon(false);
     }
   };
 
-  const handleUpdateCheckpoint = async (
-    checkpointId: string,
-    updates: Partial<AdminCheckpoint>,
-    successText: string
-  ) => {
-    if (!adminPin) return;
-    try {
-      const res = await fetch('/api/admin', {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-pin': adminPin,
-        },
-        body: JSON.stringify({
-          action: 'update_checkpoint',
-          checkpointId,
-          ...updates,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatusMsg(`❌ ${data.error}`);
-        return;
-      }
-      setCheckpoints((prev) =>
-        prev.map((item) => (item.id === checkpointId ? data.checkpoint : item))
-      );
-      setStatusMsg(successText);
-    } catch {
-      setStatusMsg('❌ Erreur réseau lors de la mise à jour.');
-    }
-  };
+  const handleSaveBeaconGps = async (beaconId: string) => {
+    if (!adminPassword) return;
+    const coords = gpsEdits[beaconId] || { lat: '', lng: '' };
+    const latitude = coords.lat.trim() === '' ? null : Number(coords.lat);
+    const longitude = coords.lng.trim() === '' ? null : Number(coords.lng);
 
-  const handleDeleteCheckpoint = async (cp: AdminCheckpoint) => {
-    if (!adminPin) return;
-    if (!window.confirm(`Supprimer définitivement la balise "${cp.name}" (${cp.id}) ?`)) return;
-
-    try {
-      const res = await fetch(`/api/admin?id=${encodeURIComponent(cp.id)}`, {
-        method: 'DELETE',
-        headers: { 'x-admin-pin': adminPin },
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setStatusMsg(`❌ ${data.error}`);
-        return;
-      }
-      setCheckpoints((prev) =>
-        prev
-          .filter((item) => item.id !== cp.id)
-          .map((item) =>
-            item.reveals_checkpoint_id === cp.id
-              ? { ...item, reveals_checkpoint_id: null }
-              : item
-          )
-      );
-      setStatusMsg(`🗑️ Balise "${cp.name}" supprimée.`);
-    } catch {
-      setStatusMsg('❌ Erreur réseau lors de la suppression.');
-    }
-  };
-
-  const handleCalibrate = (cp: AdminCheckpoint) => {
-    if (!adminPin || !navigator.geolocation) {
-      setStatusMsg('❌ Géolocalisation indisponible sur cet appareil.');
+    if ((latitude !== null && Number.isNaN(latitude)) || (longitude !== null && Number.isNaN(longitude))) {
+      setStatusMsg('❌ Coordonnées GPS invalides.');
       return;
     }
 
-    setCalibratingId(cp.id);
-    setStatusMsg(`📡 Acquisition GPS pour "${cp.name}"...`);
+    const res = await fetch('/api/admin', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-password': adminPassword,
+      },
+      body: JSON.stringify({
+        action: 'update_beacon',
+        id: beaconId,
+        latitude,
+        longitude,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      setStatusMsg(`❌ ${data.error}`);
+      return;
+    }
+
+    setStatusMsg(`✅ GPS mis à jour pour "${data.beacon.name}".`);
+    await fetchAdminData(adminPassword);
+  };
+
+  const handleCalibrateBeaconGps = (beacon: AdminBeacon) => {
+    if (!adminPassword || !navigator.geolocation) {
+      setStatusMsg('❌ Géolocalisation indisponible sur cet appareil.');
+      return;
+    }
+    setStatusMsg(`📡 Acquisition GPS pour "${beacon.name}"...`);
 
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
-        try {
-          const lat = Number(pos.coords.latitude.toFixed(6));
-          const lng = Number(pos.coords.longitude.toFixed(6));
-          const accuracy = Math.round(pos.coords.accuracy);
-
-          const res = await fetch('/api/admin', {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-admin-pin': adminPin,
-            },
-            body: JSON.stringify({
-              action: 'calibrate',
-              checkpointId: cp.id,
-              lat,
-              lng,
-            }),
-          });
-
-          const data = await res.json();
-          if (!res.ok) {
-            setStatusMsg(`❌ ${data.error}`);
-          } else {
-            setCheckpoints((prev) =>
-              prev.map((item) => (item.id === cp.id ? { ...item, lat, lng } : item))
-            );
-            setStatusMsg(`✅ "${cp.name}" calibrée (${lat}, ${lng} — précision ±${accuracy}m)`);
-          }
-        } catch {
-          setStatusMsg('❌ Erreur réseau lors du calibrage.');
-        } finally {
-          setCalibratingId(null);
+        const latitude = Number(pos.coords.latitude.toFixed(6));
+        const longitude = Number(pos.coords.longitude.toFixed(6));
+        const res = await fetch('/api/admin', {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-admin-password': adminPassword,
+          },
+          body: JSON.stringify({
+            action: 'update_beacon',
+            id: beacon.id,
+            latitude,
+            longitude,
+          }),
+        });
+        if (res.ok) {
+          setStatusMsg(
+            `✅ "${beacon.name}" calibrée (${latitude}, ${longitude} — ±${Math.round(pos.coords.accuracy)}m)`
+          );
+          await fetchAdminData(adminPassword);
+        } else {
+          setStatusMsg('❌ Erreur lors de la sauvegarde GPS.');
         }
       },
-      () => {
-        setCalibratingId(null);
-        setStatusMsg('❌ Impossible de récupérer le GPS. Vérifie les autorisations.');
-      },
+      () => setStatusMsg('❌ Impossible de récupérer le GPS.'),
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
   };
 
-  const handleToggleGameState = async (field: 'is_frozen' | 'is_final_unlocked') => {
-    if (!adminPin) return;
-    const nextValue = !gameState[field];
+  const handleCopyNfcUrl = async (beacon: AdminBeacon) => {
+    const url = `${window.location.origin}/scan?token=${encodeURIComponent(beacon.token)}`;
+    await navigator.clipboard.writeText(url);
+    setCopiedId(beacon.id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
+  const handleDeleteBeacon = async (beacon: AdminBeacon) => {
+    if (!adminPassword) return;
+    if (!window.confirm(`Supprimer la balise "${beacon.name}" ?`)) return;
+
+    const res = await fetch(
+      `/api/admin?type=beacon&id=${encodeURIComponent(beacon.id)}`,
+      {
+        method: 'DELETE',
+        headers: { 'x-admin-password': adminPassword },
+      }
+    );
+    if (res.ok) {
+      setStatusMsg(`🗑️ Balise "${beacon.name}" supprimée.`);
+      await fetchAdminData(adminPassword);
+    } else {
+      const data = await res.json();
+      setStatusMsg(`❌ ${data.error}`);
+    }
+  };
+
+  // --- BLOC 2 : INDICES ---
+  const handleCreateClue = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminPassword || !newClueContent.trim()) return;
+    setCreatingClue(true);
 
     try {
       const res = await fetch('/api/admin', {
-        method: 'PATCH',
+        method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          'x-admin-pin': adminPin,
+          'x-admin-password': adminPassword,
         },
         body: JSON.stringify({
-          action: 'toggle_game_state',
-          [field]: nextValue,
+          action: 'create_clue',
+          content: newClueContent.trim(),
         }),
       });
       const data = await res.json();
@@ -363,104 +263,147 @@ export default function AdminPage() {
         setStatusMsg(`❌ ${data.error}`);
         return;
       }
-      setGameState(data.gameState);
-      setGameStateTableMissing(false);
-      setStatusMsg(
-        field === 'is_frozen'
-          ? nextValue
-            ? '⏸️ Freeze de midi activé : les scans sont bloqués.'
-            : '▶️ Freeze levé : les scans sont de nouveau autorisés.'
-          : nextValue
-            ? '🔥 Sprint Final déclenché : le cercle orange est visible sur la carte !'
-            : 'Sprint Final désactivé.'
-      );
-    } catch {
-      setStatusMsg('❌ Erreur réseau lors du changement d’état.');
+      setNewClueContent('');
+      setStatusMsg(`✅ Indice n°${data.clue.step_number} ajouté.`);
+      await fetchAdminData(adminPassword);
+    } finally {
+      setCreatingClue(false);
     }
   };
 
-  // ÉCRAN LOGIN ADMIN
-  if (!adminPin) {
+  const handleSaveClue = async (clueId: string) => {
+    if (!adminPassword) return;
+    const content = (clueEdits[clueId] || '').trim();
+    if (!content) return;
+
+    const res = await fetch('/api/admin', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-password': adminPassword,
+      },
+      body: JSON.stringify({
+        action: 'update_clue',
+        id: clueId,
+        content,
+      }),
+    });
+    if (res.ok) {
+      setStatusMsg('✅ Indice mis à jour.');
+      await fetchAdminData(adminPassword);
+    }
+  };
+
+  const handleReorderClue = async (clueId: string, direction: 'up' | 'down') => {
+    if (!adminPassword) return;
+    const res = await fetch('/api/admin', {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-admin-password': adminPassword,
+      },
+      body: JSON.stringify({
+        action: 'reorder_clue',
+        id: clueId,
+        direction,
+      }),
+    });
+    if (res.ok) {
+      await fetchAdminData(adminPassword);
+    }
+  };
+
+  const handleDeleteClue = async (clue: AdminClue) => {
+    if (!adminPassword) return;
+    if (!window.confirm(`Supprimer l'Indice n°${clue.step_number} ?`)) return;
+
+    const res = await fetch(
+      `/api/admin?type=clue&id=${encodeURIComponent(clue.id)}`,
+      {
+        method: 'DELETE',
+        headers: { 'x-admin-password': adminPassword },
+      }
+    );
+    if (res.ok) {
+      setStatusMsg(`🗑️ Indice n°${clue.step_number} supprimé.`);
+      await fetchAdminData(adminPassword);
+    }
+  };
+
+  // --- BLOC 3 : ÉQUIPES & GÉNÉRATION DES PARCOURS ---
+  const handleGenerateRoutes = async () => {
+    if (!adminPassword) return;
+    const hasExistingRoutes = teams.some(
+      (t) => (t.beacon_order && t.beacon_order.length > 0) || t.current_step > 0
+    );
+    if (
+      hasExistingRoutes &&
+      !window.confirm(
+        'Des parcours existent déjà. Générer de nouveaux parcours va réinitialiser la progression de toutes les équipes à 0. Continuer ?'
+      )
+    ) {
+      return;
+    }
+
+    setGeneratingRoutes(true);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-password': adminPassword,
+        },
+        body: JSON.stringify({ action: 'generate_routes' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error}`);
+        return;
+      }
+      setStatusMsg(
+        `🎲 Parcours uniques générés pour ${data.teamsCount} équipe(s) sur ${data.beaconsCount} balise(s) !`
+      );
+      await fetchAdminData(adminPassword);
+    } finally {
+      setGeneratingRoutes(false);
+    }
+  };
+
+  const handleAdminLogout = () => {
+    sessionStorage.removeItem('rallye_admin_auth');
+    sessionStorage.removeItem('rallye_admin_password');
+    router.replace('/');
+  };
+
+  if (loading || !adminPassword) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col justify-center p-6">
-        <div className="max-w-sm w-full mx-auto bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
-          <div className="text-center mb-6">
-            <span className="text-3xl">🛠️</span>
-            <h1 className="text-xl font-bold mt-2">Espace Organisateur</h1>
-            <p className="text-slate-400 text-sm">Rallye des Neiges — San Sicario</p>
-          </div>
-
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs uppercase text-slate-400 mb-1">
-                Code PIN Organisateur
-              </label>
-              <input
-                type="password"
-                inputMode="numeric"
-                required
-                value={pinInput}
-                onChange={(e) => setPinInput(e.target.value)}
-                placeholder="••••"
-                className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-blue-500 outline-none text-center tracking-widest"
-              />
-            </div>
-
-            {authError && <p className="text-red-400 text-sm">{authError}</p>}
-
-            <button
-              type="submit"
-              className="w-full py-3 bg-blue-600 hover:bg-blue-500 rounded-xl font-bold transition"
-            >
-              Accéder au panneau
-            </button>
-          </form>
-        </div>
+      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+        Vérification des droits admin...
       </div>
     );
   }
 
-  const checkpointById = new Map(checkpoints.map((cp) => [cp.id, cp]));
-  const qrRevealedTargetName =
-    qrTarget?.reveals_checkpoint_id
-      ? checkpointById.get(qrTarget.reveals_checkpoint_id)?.name || qrTarget.reveals_checkpoint_id
-      : null;
-
   return (
-    <div className="min-h-screen bg-slate-950 text-white pb-12">
-      {/* Header */}
+    <div className="min-h-screen bg-slate-950 text-white pb-16">
       <header className="bg-slate-900 border-b border-slate-800 px-4 py-3.5 sticky top-0 z-20">
-        <div className="max-w-2xl mx-auto flex items-center justify-between gap-2">
+        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
           <div>
             <h1 className="font-bold text-base sm:text-lg">🛠️ Admin — Rallye des Neiges</h1>
-            <div className="flex items-center gap-2 mt-0.5">
-              {gameState.is_frozen && (
-                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-sky-500/20 text-sky-300 border border-sky-500/40">
-                  Freeze actif
-                </span>
-              )}
-              {gameState.is_final_unlocked && (
-                <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/40">
-                  Sprint Final
-                </span>
-              )}
-            </div>
+            <p className="text-xs text-slate-400">
+              {beacons.length} balise(s) • {clues.length} indice(s) • {teams.length} équipe(s)
+            </p>
           </div>
-
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => fetchAdminData(adminPin)}
+              onClick={() => fetchAdminData(adminPassword)}
               className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg font-medium"
             >
-              {loading ? '...' : '🔄'}
+              🔄 Actualiser
             </button>
             <button
               type="button"
-              onClick={() => {
-                sessionStorage.removeItem('cse_admin_pin');
-                setAdminPin(null);
-              }}
+              onClick={handleAdminLogout}
               className="px-3 py-1.5 text-xs text-slate-400 hover:text-white bg-slate-800/60 rounded-lg"
             >
               Quitter
@@ -469,34 +412,7 @@ export default function AdminPage() {
         </div>
       </header>
 
-      <main className="max-w-2xl mx-auto p-4 space-y-5">
-        {/* Onglets */}
-        <div className="grid grid-cols-2 gap-2 bg-slate-900 p-1 rounded-xl border border-slate-800">
-          <button
-            type="button"
-            onClick={() => setActiveTab('checkpoints')}
-            className={`py-2.5 rounded-lg text-sm font-semibold transition ${
-              activeTab === 'checkpoints'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            📍 Balises & QR Codes
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('live')}
-            className={`py-2.5 rounded-lg text-sm font-semibold transition ${
-              activeTab === 'live'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            🏆 Classement & Contrôle
-          </button>
-        </div>
-
-        {/* Message d'état */}
+      <main className="max-w-3xl mx-auto p-4 space-y-8">
         {statusMsg && (
           <div className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-200 flex justify-between items-center gap-3">
             <span>{statusMsg}</span>
@@ -510,487 +426,339 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* Alerte migration SQL visibilité & liaison */}
-        {visibilityColumnsMissing && (
-          <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-4 text-xs text-amber-200 space-y-2">
-            <p className="font-semibold">
-              ⚠️ Migration requise dans Supabase pour le mode Publique/Privée et la liaison QR Code :
+        {/* ================================================================ */}
+        {/* BLOC 1 : GESTION DES BALISES                                     */}
+        {/* ================================================================ */}
+        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-5">
+          <div>
+            <h2 className="text-lg font-bold">1. Gestion des Balises ({beacons.length})</h2>
+            <p className="text-xs text-slate-400">
+              Crée tes balises avec un simple nom (le GPS est optionnel et modifiable sur le terrain).
+              Copie l&apos;URL sur ta puce NFC ou utilise le QR Code de secours.
             </p>
-            <p>Exécute ces 3 lignes dans Supabase → SQL Editor puis clique sur 🔄 :</p>
-            <pre className="bg-slate-950 p-2.5 rounded-lg overflow-x-auto text-[11px] text-slate-300">
-{`ALTER TABLE public.checkpoints
-  ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS reveals_checkpoint_id text REFERENCES public.checkpoints(id) ON DELETE SET NULL;`}
-            </pre>
           </div>
-        )}
 
-        {/* Alerte si table game_state absente */}
-        {gameStateTableMissing && (
-          <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-4 text-xs text-amber-200 space-y-2">
-            <p className="font-semibold">
-              ⚠️ La table <code>game_state</code> n&apos;existe pas encore dans Supabase.
-            </p>
-            <pre className="bg-slate-950 p-2.5 rounded-lg overflow-x-auto text-[11px] text-slate-300">
-{`create table if not exists game_state (
-  id int primary key default 1,
-  is_frozen boolean default false,
-  is_final_unlocked boolean default false,
-  updated_at timestamptz default now()
-);
-insert into game_state (id, is_frozen, is_final_unlocked) values (1, false, false) on conflict do nothing;`}
-            </pre>
-          </div>
-        )}
-
-        {/* ONGLET 1 : BALISES, VISIBILITÉ, LIAISON & QR CODES */}
-        {activeTab === 'checkpoints' && (
-          <div className="space-y-6">
-            {/* Formulaire d'ajout d'une balise */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-bold text-sm">➕ Enregistrer une nouvelle balise</h2>
-                <button
-                  type="button"
-                  onClick={fillFormWithCurrentGps}
-                  className="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg font-medium text-blue-300"
-                >
-                  📡 Mon GPS actuel
-                </button>
-              </div>
-
-              <form onSubmit={handleCreateCheckpoint} className="space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                      Nom de la balise *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={form.name}
-                      onChange={(e) => setForm({ ...form, name: e.target.value })}
-                      placeholder="Ex: Départ Test / Cachette Secrète"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-blue-500 outline-none"
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                        Points
-                      </label>
-                      <input
-                        type="number"
-                        value={form.points}
-                        onChange={(e) => setForm({ ...form, points: e.target.value })}
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                        Code secours
-                      </label>
-                      <input
-                        type="text"
-                        maxLength={6}
-                        value={form.backup_code}
-                        onChange={(e) =>
-                          setForm({ ...form, backup_code: e.target.value.toUpperCase() })
-                        }
-                        placeholder="Auto"
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm uppercase font-mono outline-none"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                      Latitude *
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      required
-                      value={form.lat}
-                      onChange={(e) => setForm({ ...form, lat: e.target.value })}
-                      placeholder="44.958000"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                      Longitude *
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      required
-                      value={form.lng}
-                      onChange={(e) => setForm({ ...form, lng: e.target.value })}
-                      placeholder="6.803000"
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono outline-none"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                    Indice affiché après scan
-                  </label>
-                  <input
-                    type="text"
-                    value={form.clue_text}
-                    onChange={(e) => setForm({ ...form, clue_text: e.target.value })}
-                    placeholder="Ex: Cherche près de l'entrée nord..."
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm outline-none"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                      Visibilité sur la carte joueur
-                    </label>
-                    <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
-                      <button
-                        type="button"
-                        onClick={() => setForm({ ...form, is_public: true })}
-                        className={`py-1.5 rounded-lg text-xs font-semibold transition ${
-                          form.is_public
-                            ? 'bg-emerald-600 text-white'
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        🌍 Publique
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setForm({ ...form, is_public: false })}
-                        className={`py-1.5 rounded-lg text-xs font-semibold transition ${
-                          !form.is_public
-                            ? 'bg-purple-600 text-white'
-                            : 'text-slate-400 hover:text-white'
-                        }`}
-                      >
-                        🔒 Privée
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                      🔗 Scanner son QR/NFC révèle :
-                    </label>
-                    <select
-                      value={form.reveals_checkpoint_id}
-                      onChange={(e) =>
-                        setForm({ ...form, reveals_checkpoint_id: e.target.value })
-                      }
-                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none"
-                    >
-                      <option value="">Aucune balise</option>
-                      {checkpoints.map((cp) => (
-                        <option key={cp.id} value={cp.id}>
-                          {cp.is_public ? '🌍' : '🔒'} {cp.name} ({cp.id})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-
-                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={form.is_final}
-                    onChange={(e) => setForm({ ...form, is_final: e.target.checked })}
-                    className="rounded border-slate-700 bg-slate-950"
-                  />
-                  <span>🔥 Balise finale (Sprint Final / Cachette du Fût)</span>
+          <form
+            onSubmit={handleCreateBeacon}
+            className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-1">
+                <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                  Nom / Numéro *
                 </label>
+                <input
+                  type="text"
+                  required
+                  value={newBeaconName}
+                  onChange={(e) => setNewBeaconName(e.target.value)}
+                  placeholder="Ex: Balise Sapin"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm focus:border-blue-500 outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                  Latitude (optionnel)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={newBeaconLat}
+                  onChange={(e) => setNewBeaconLat(e.target.value)}
+                  placeholder="44.9580"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                  Longitude (optionnel)
+                </label>
+                <input
+                  type="number"
+                  step="any"
+                  value={newBeaconLng}
+                  onChange={(e) => setNewBeaconLng(e.target.value)}
+                  placeholder="6.8030"
+                  className="w-full px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono outline-none"
+                />
+              </div>
+            </div>
+            <button
+              type="submit"
+              disabled={creatingBeacon}
+              className="px-4 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-xs font-bold transition"
+            >
+              {creatingBeacon ? 'Ajout...' : '➕ Ajouter la balise'}
+            </button>
+          </form>
 
-                <button
-                  type="submit"
-                  disabled={creating}
-                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-sm font-bold transition"
-                >
-                  {creating ? 'Enregistrement...' : 'Enregistrer la balise'}
-                </button>
-              </form>
-            </section>
-
-            {/* Liste des balises existantes */}
-            <section className="space-y-3">
-              <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
-                Balises configurées ({checkpoints.length})
-              </h2>
-
-              {checkpoints.map((cp) => {
-                const targetCp = cp.reveals_checkpoint_id
-                  ? checkpointById.get(cp.reveals_checkpoint_id)
-                  : null;
+          <div className="space-y-3">
+            {beacons.length === 0 ? (
+              <p className="text-sm text-slate-400 text-center py-4">
+                Aucune balise créée pour le moment.
+              </p>
+            ) : (
+              beacons.map((b) => {
+                const edit = gpsEdits[b.id] || { lat: '', lng: '' };
+                const hasCoords = b.latitude != null && b.longitude != null;
 
                 return (
                   <div
-                    key={cp.id}
-                    className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3"
+                    key={b.id}
+                    className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3"
                   >
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <h3 className="font-bold text-sm">{cp.name}</h3>
-                          <span
-                            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                              cp.is_public
-                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                                : 'bg-purple-500/15 text-purple-300 border-purple-500/40'
-                            }`}
-                          >
-                            {cp.is_public ? '🌍 Publique' : '🔒 Privée'}
-                          </span>
-                          {cp.is_final && (
-                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/40">
-                              Finale
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-xs text-slate-400 mt-0.5">
-                          ID: <span className="font-mono">{cp.id}</span> • +{cp.points} pts
-                          {cp.backup_code ? ` • Secours : ${cp.backup_code}` : ''}
-                        </p>
-                        {targetCp && (
-                          <p className="text-xs text-purple-300 mt-1">
-                            🔓 Son QR/NFC révèle : <strong>{targetCp.name}</strong>
-                          </p>
-                        )}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span className="font-bold text-sm text-white">{b.name}</span>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                            hasCoords
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                              : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                          }`}
+                        >
+                          {hasCoords ? 'GPS OK' : 'GPS en attente'}
+                        </span>
                       </div>
-                      <span className="text-[11px] font-mono text-slate-400 text-right shrink-0">
-                        {cp.lat.toFixed(5)},<br />
-                        {cp.lng.toFixed(5)}
-                      </span>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyNfcUrl(b)}
+                          className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold"
+                        >
+                          {copiedId === b.id ? '✅ Copié !' : '📋 Copier URL NFC'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setQrBeacon(b)}
+                          className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-semibold"
+                        >
+                          📱 QR Code
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteBeacon(b)}
+                          className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 rounded-lg text-xs font-semibold"
+                        >
+                          🗑️
+                        </button>
+                      </div>
                     </div>
 
-                    {/* Liaison vers une balise privée */}
-                    <div>
-                      <label className="block text-[11px] text-slate-400 mb-1">
-                        🔗 Lier le QR Code / NFC de cette balise pour révéler :
-                      </label>
-                      <select
-                        value={cp.reveals_checkpoint_id || ''}
+                    <p className="text-[11px] font-mono text-slate-400 break-all bg-slate-900/70 px-2.5 py-1.5 rounded-lg">
+                      /scan?token={b.token}
+                    </p>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-center">
+                      <input
+                        type="number"
+                        step="any"
+                        value={edit.lat}
                         onChange={(e) =>
-                          handleUpdateCheckpoint(
-                            cp.id,
-                            { reveals_checkpoint_id: e.target.value || null },
-                            e.target.value
-                              ? `🔗 "${cp.name}" révèle maintenant "${checkpointById.get(e.target.value)?.name || e.target.value}".`
-                              : `🔗 Liaison supprimée sur "${cp.name}".`
-                          )
+                          setGpsEdits((prev) => ({
+                            ...prev,
+                            [b.id]: { ...edit, lat: e.target.value },
+                          }))
                         }
-                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none"
-                      >
-                        <option value="">Aucune balise révélée</option>
-                        {checkpoints
-                          .filter((other) => other.id !== cp.id)
-                          .map((other) => (
-                            <option key={other.id} value={other.id}>
-                              {other.is_public ? '🌍' : '🔒'} {other.name} ({other.id})
-                            </option>
-                          ))}
-                      </select>
-                    </div>
-
-                    {/* Actions rapides */}
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setQrTarget(cp)}
-                        className="py-2 px-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl text-xs font-semibold transition"
-                      >
-                        📱 QR / NFC
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleUpdateCheckpoint(
-                            cp.id,
-                            { is_public: !cp.is_public },
-                            `✅ "${cp.name}" est maintenant ${!cp.is_public ? 'Publique' : 'Privée'}.`
-                          )
+                        placeholder="Latitude"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono outline-none"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        value={edit.lng}
+                        onChange={(e) =>
+                          setGpsEdits((prev) => ({
+                            ...prev,
+                            [b.id]: { ...edit, lng: e.target.value },
+                          }))
                         }
-                        className="py-2 px-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold transition"
-                      >
-                        {cp.is_public ? '🔒 Passer Privée' : '🌍 Passer Publique'}
-                      </button>
-
+                        placeholder="Longitude"
+                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono outline-none"
+                      />
                       <button
                         type="button"
-                        disabled={calibratingId === cp.id}
-                        onClick={() => handleCalibrate(cp)}
-                        className="py-2 px-2.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 disabled:opacity-50 rounded-xl text-xs font-semibold transition"
+                        onClick={() => handleSaveBeaconGps(b.id)}
+                        className="py-1.5 px-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold"
                       >
-                        {calibratingId === cp.id ? '📡 GPS...' : '📍 Calibrer GPS'}
+                        💾 Enregistrer GPS
                       </button>
-
                       <button
                         type="button"
-                        onClick={() => handleDeleteCheckpoint(cp)}
-                        className="py-2 px-2.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 rounded-xl text-xs font-semibold transition"
+                        onClick={() => handleCalibrateBeaconGps(b)}
+                        className="py-1.5 px-2.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 rounded-lg text-xs font-semibold"
                       >
-                        🗑️ Supprimer
+                        📍 Calibrer ici
                       </button>
                     </div>
                   </div>
                 );
-              })}
-            </section>
+              })
+            )}
           </div>
-        )}
+        </section>
 
-        {/* ONGLET 2 : CLASSEMENT LIVE & CONTROLE */}
-        {activeTab === 'live' && (
-          <div className="space-y-6">
-            {/* Contrôles globaux */}
-            <section className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <button
-                type="button"
-                onClick={() => handleToggleGameState('is_frozen')}
-                className={`p-4 rounded-2xl border text-left transition ${
-                  gameState.is_frozen
-                    ? 'bg-sky-500/20 border-sky-400 text-sky-100'
-                    : 'bg-slate-900 border-slate-800 text-slate-200 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold text-sm">⏸️ Freeze de midi</span>
-                  <span
-                    className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                      gameState.is_frozen
-                        ? 'bg-sky-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {gameState.is_frozen ? 'ON' : 'OFF'}
+        {/* ================================================================ */}
+        {/* BLOC 2 : GESTION DES INDICES INDÉPENDANTS                        */}
+        {/* ================================================================ */}
+        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div>
+            <h2 className="text-lg font-bold">2. Gestion des Indices ({clues.length})</h2>
+            <p className="text-xs text-slate-400">
+              Ordre global indépendant des balises : l&apos;Indice 1 est débloqué à la 1ère balise
+              scannée par chaque équipe, l&apos;Indice 2 à la 2ème, etc.
+            </p>
+            {beacons.length > clues.length && (
+              <p className="text-xs text-amber-300 mt-1">
+                ⚠️ Tu as {beacons.length} balise(s) mais seulement {clues.length} indice(s). Ajoute{' '}
+                {beacons.length - clues.length} indice(s) pour couvrir toutes les étapes.
+              </p>
+            )}
+          </div>
+
+          <form onSubmit={handleCreateClue} className="flex gap-2">
+            <input
+              type="text"
+              required
+              value={newClueContent}
+              onChange={(e) => setNewClueContent(e.target.value)}
+              placeholder={`Texte de l'Indice n°${clues.length + 1}...`}
+              className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-blue-500 outline-none"
+            />
+            <button
+              type="submit"
+              disabled={creatingClue}
+              className="px-4 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 rounded-xl text-xs font-bold transition"
+            >
+              {creatingClue ? '...' : '➕ Ajouter'}
+            </button>
+          </form>
+
+          <div className="space-y-2.5">
+            {clues.length === 0 ? (
+              <p className="text-sm text-slate-400 text-center py-4">
+                Aucun indice configuré pour le moment.
+              </p>
+            ) : (
+              clues.map((c, idx) => (
+                <div
+                  key={c.id}
+                  className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2"
+                >
+                  <span className="text-xs font-bold text-amber-400 w-20 shrink-0">
+                    Indice {c.step_number}
                   </span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  Bloque temporairement les validations de balises pendant la pause repas.
-                </p>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleToggleGameState('is_final_unlocked')}
-                className={`p-4 rounded-2xl border text-left transition ${
-                  gameState.is_final_unlocked
-                    ? 'bg-orange-500/20 border-orange-400 text-orange-100'
-                    : 'bg-slate-900 border-slate-800 text-slate-200 hover:border-slate-700'
-                }`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <span className="font-bold text-sm">🔥 Sprint Final (14h30)</span>
-                  <span
-                    className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                      gameState.is_final_unlocked
-                        ? 'bg-orange-500 text-slate-950'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {gameState.is_final_unlocked ? 'ON' : 'OFF'}
-                  </span>
-                </div>
-                <p className="text-xs text-slate-400">
-                  Affiche la zone orange du fût sur la carte des joueurs selon leur score.
-                </p>
-              </button>
-            </section>
-
-            {/* Classement */}
-            <section className="space-y-2.5">
-              <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
-                Classement en direct ({teams.length} équipes)
-              </h2>
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800">
-                {teams.length === 0 ? (
-                  <p className="p-4 text-sm text-slate-400 text-center">
-                    Aucune équipe enregistrée.
-                  </p>
-                ) : (
-                  teams.map((t, index) => (
-                    <div key={t.id} className="px-4 py-3 flex items-center justify-between">
-                      <div className="flex items-center gap-3">
-                        <span className="w-6 text-center font-bold text-sm text-slate-400">
-                          {index === 0
-                            ? '🥇'
-                            : index === 1
-                              ? '🥈'
-                              : index === 2
-                                ? '🥉'
-                                : `${index + 1}.`}
-                        </span>
-                        <span className="font-semibold text-sm">{t.name}</span>
-                      </div>
-                      <span className="bg-amber-500/15 border border-amber-500/30 text-amber-300 text-xs font-bold px-2.5 py-1 rounded-lg">
-                        {t.score} pts
-                      </span>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
-
-            {/* Scans récents */}
-            <section className="space-y-2.5">
-              <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
-                Scans récents ({recentScans.length})
-              </h2>
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800">
-                {recentScans.length === 0 ? (
-                  <p className="p-4 text-sm text-slate-400 text-center">
-                    Aucun scan pour le moment.
-                  </p>
-                ) : (
-                  recentScans.map((scan) => (
-                    <div
-                      key={scan.id}
-                      className="px-4 py-2.5 flex items-center justify-between text-xs"
+                  <input
+                    type="text"
+                    value={clueEdits[c.id] ?? c.content}
+                    onChange={(e) =>
+                      setClueEdits((prev) => ({ ...prev, [c.id]: e.target.value }))
+                    }
+                    className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-sm outline-none"
+                  />
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => handleReorderClue(c.id, 'up')}
+                      className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded-lg text-xs"
+                      title="Monter"
                     >
-                      <div>
-                        <span className="font-semibold text-white">
-                          {scan.teams?.name || 'Équipe'}
-                        </span>
-                        <span className="text-slate-400"> → </span>
-                        <span className="text-blue-400 font-medium">
-                          {scan.checkpoints?.name || 'Balise'}
-                        </span>
-                      </div>
-                      <div className="text-right text-slate-400">
-                        <span className="text-emerald-400 font-medium mr-2">
-                          +{scan.checkpoints?.points ?? 0}
-                        </span>
-                        <span>{scan.distance_meters}m • </span>
-                        <span>
-                          {new Date(scan.scanned_at).toLocaleTimeString('fr-FR', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
+                      ⬆️
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === clues.length - 1}
+                      onClick={() => handleReorderClue(c.id, 'down')}
+                      className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-30 rounded-lg text-xs"
+                      title="Descendre"
+                    >
+                      ⬇️
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveClue(c.id)}
+                      className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold"
+                    >
+                      💾
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteClue(c)}
+                      className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 rounded-lg text-xs"
+                    >
+                      🗑️
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
-        )}
+        </section>
+
+        {/* ================================================================ */}
+        {/* BLOC 3 : GESTION DES ÉQUIPES & GÉNÉRATION DES PARCOURS           */}
+        {/* ================================================================ */}
+        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold">
+                3. Équipes & Génération des parcours ({teams.length})
+              </h2>
+              <p className="text-xs text-slate-400">
+                Répartit équitablement la 1ère balise de départ puis génère un ordre aléatoire
+                unique pour chaque équipe (progression remise à 0).
+              </p>
+            </div>
+            <button
+              type="button"
+              disabled={generatingRoutes || beacons.length === 0 || teams.length === 0}
+              onClick={handleGenerateRoutes}
+              className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 rounded-xl text-xs sm:text-sm font-bold transition shrink-0"
+            >
+              {generatingRoutes
+                ? 'Génération...'
+                : '🎲 Générer liste unique pour chaque équipe'}
+            </button>
+          </div>
+
+          <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800">
+            {teams.length === 0 ? (
+              <p className="p-4 text-sm text-slate-400 text-center">
+                Aucune équipe inscrite pour le moment. Les joueurs peuvent créer leur équipe depuis
+                la page d&apos;accueil.
+              </p>
+            ) : (
+              teams.map((t) => {
+                const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
+                const isDone = total > 0 && t.current_step >= total;
+                return (
+                  <div
+                    key={t.id}
+                    className="px-4 py-3 flex items-center justify-between gap-2 text-sm"
+                  >
+                    <span className="font-semibold text-white">{t.name}</span>
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
+                        total === 0
+                          ? 'bg-slate-900 border-slate-700 text-slate-400'
+                          : isDone
+                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                            : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                      }`}
+                    >
+                      {total === 0 ? 'Parcours non généré' : `${t.current_step} / ${total} balises`}
+                    </span>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </section>
       </main>
 
-      <AdminQrModal
-        checkpoint={qrTarget}
-        revealedTargetName={qrRevealedTargetName}
-        onClose={() => setQrTarget(null)}
-      />
+      <AdminQrModal beacon={qrBeacon} onClose={() => setQrBeacon(null)} />
     </div>
   );
 }

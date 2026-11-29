@@ -3,27 +3,14 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import QRCode from 'qrcode';
-
-export type QrCheckpointInfo = {
-  id: string;
-  name: string;
-  secret_token: string;
-  backup_code?: string;
-  is_public?: boolean;
-  reveals_checkpoint_id?: string | null;
-};
+import type { AdminBeacon } from '@/lib/types';
 
 interface AdminQrModalProps {
-  checkpoint: QrCheckpointInfo | null;
-  revealedTargetName?: string | null;
+  beacon: AdminBeacon | null;
   onClose: () => void;
 }
 
-export default function AdminQrModal({
-  checkpoint,
-  revealedTargetName,
-  onClose,
-}: AdminQrModalProps) {
+export default function AdminQrModal({ beacon, onClose }: AdminQrModalProps) {
   const [customBaseUrl, setCustomBaseUrl] = useState<string | null>(null);
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -31,12 +18,12 @@ export default function AdminQrModal({
   const baseUrl =
     customBaseUrl ?? (typeof window !== 'undefined' ? window.location.origin : '');
   const cleanBase = baseUrl.replace(/\/$/, '');
-  const fullScanUrl = checkpoint
-    ? `${cleanBase}/scan?c=${encodeURIComponent(checkpoint.id)}&t=${encodeURIComponent(checkpoint.secret_token)}`
+  const fullScanUrl = beacon
+    ? `${cleanBase}/scan?token=${encodeURIComponent(beacon.token)}`
     : '';
 
   useEffect(() => {
-    if (!checkpoint || !fullScanUrl) return;
+    if (!beacon || !fullScanUrl) return;
     let cancelled = false;
     QRCode.toDataURL(fullScanUrl, {
       width: 320,
@@ -52,9 +39,9 @@ export default function AdminQrModal({
     return () => {
       cancelled = true;
     };
-  }, [checkpoint, fullScanUrl]);
+  }, [beacon, fullScanUrl]);
 
-  if (!checkpoint) return null;
+  if (!beacon) return null;
 
   const handleCopy = async () => {
     await navigator.clipboard.writeText(fullScanUrl);
@@ -67,9 +54,9 @@ export default function AdminQrModal({
       <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
         <div className="flex items-start justify-between gap-2">
           <div>
-            <h3 className="font-bold text-lg text-white">📱 QR Code & Tag NFC</h3>
+            <h3 className="font-bold text-lg text-white">📱 Puce NFC & QR Code de secours</h3>
             <p className="text-xs text-slate-400">
-              Balise : <strong className="text-slate-200">{checkpoint.name}</strong> ({checkpoint.id})
+              Balise : <strong className="text-slate-200">{beacon.name}</strong>
             </p>
           </div>
           <button
@@ -81,22 +68,15 @@ export default function AdminQrModal({
           </button>
         </div>
 
-        {revealedTargetName && (
-          <div className="bg-purple-500/15 border border-purple-500/40 rounded-xl p-3 text-xs text-purple-200">
-            🔓 Scanner ce QR Code / tag NFC révélera la balise privée :{' '}
-            <strong className="text-white">{revealedTargetName}</strong>
-          </div>
-        )}
-
         <div>
           <label className="block text-[11px] uppercase text-slate-400 mb-1">
-            URL de base (mets ton IP Wi-Fi ou domaine Vercel pour scanner avec ton téléphone)
+            URL de base (IP Wi-Fi ou domaine Vercel)
           </label>
           <input
             type="text"
             value={baseUrl}
             onChange={(e) => setCustomBaseUrl(e.target.value)}
-            placeholder="http://192.168.1.50:3000"
+            placeholder="https://mon-domaine.vercel.app"
             className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200 focus:border-blue-500 outline-none"
           />
         </div>
@@ -105,7 +85,7 @@ export default function AdminQrModal({
           {qrDataUrl ? (
             <Image
               src={qrDataUrl}
-              alt={`QR Code ${checkpoint.name}`}
+              alt={`QR Code ${beacon.name}`}
               width={224}
               height={224}
               unoptimized
@@ -115,7 +95,7 @@ export default function AdminQrModal({
             <p className="text-slate-500 text-sm py-20">Génération du QR Code...</p>
           )}
           <p className="text-[11px] font-mono text-slate-600 mt-2 text-center break-all">
-            {checkpoint.id} • Code secours : {checkpoint.backup_code || '—'}
+            {beacon.name}
           </p>
         </div>
 
@@ -129,13 +109,13 @@ export default function AdminQrModal({
             onClick={handleCopy}
             className="py-2.5 px-3 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold transition"
           >
-            {copied ? '✅ Copié !' : '📋 Copier lien NFC'}
+            {copied ? '✅ Copié !' : '📋 Copier URL NFC'}
           </button>
 
           {qrDataUrl && (
             <a
               href={qrDataUrl}
-              download={`qr-${checkpoint.id}.png`}
+              download={`qr-${beacon.name.toLowerCase().replace(/\s+/g, '-')}.png`}
               className="py-2.5 px-3 bg-blue-600 hover:bg-blue-500 rounded-xl text-xs font-semibold text-center transition"
             >
               ⬇️ Télécharger PNG
@@ -144,10 +124,10 @@ export default function AdminQrModal({
         </div>
 
         <a
-          href={`/scan?c=${encodeURIComponent(checkpoint.id)}&t=${encodeURIComponent(checkpoint.secret_token)}`}
+          href={`/scan?token=${encodeURIComponent(beacon.token)}`}
           className="block w-full py-2.5 bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/40 rounded-xl text-xs font-semibold text-emerald-200 text-center transition"
         >
-          🧪 Tester le scan directement dans ce navigateur
+          🧪 Tester le scan dans ce navigateur
         </a>
       </div>
     </div>

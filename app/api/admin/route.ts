@@ -1,304 +1,377 @@
 import { NextResponse } from 'next/server';
-import { randomBytes } from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
+import { getServiceSupabase, isAdminAuthorized } from '@/lib/server-supabase';
 
-const supabase = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY!
-);
-
-function isAuthorized(req: Request): boolean {
-  const expectedPin = process.env.NEXT_PUBLIC_ADMIN_PIN;
-  if (!expectedPin) return false;
-  const providedPin = req.headers.get('x-admin-pin');
-  return providedPin === expectedPin;
-}
-
-function generateToken(): string {
-  return randomBytes(5).toString('hex');
-}
-
-function generateBackupCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  let code = '';
-  for (let i = 0; i < 4; i++) {
-    code += chars[Math.floor(Math.random() * chars.length)];
+function shuffleArray<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
   }
-  return code;
-}
-
-function generateCheckpointId(): string {
-  return `CP_${randomBytes(3).toString('hex').toUpperCase()}`;
+  return arr;
 }
 
 export async function GET(req: Request) {
-  if (!isAuthorized(req)) {
-    return NextResponse.json({ error: 'Code PIN administrateur invalide.' }, { status: 401 });
+  if (!isAdminAuthorized(req)) {
+    return NextResponse.json({ error: 'Mot de passe admin invalide.' }, { status: 401 });
   }
 
   try {
+    const supabase = getServiceSupabase();
+
     const [
-      { data: checkpoints, error: cpErr },
-      { data: teams, error: teamErr },
-      { data: scans, error: scanErr },
-      { data: gameState, error: gsErr },
-      { error: visColErr },
+      { data: beacons, error: bErr },
+      { data: clues, error: cErr },
+      { data: teams, error: tErr },
     ] = await Promise.all([
-      supabase.from('checkpoints').select('*').order('is_final', { ascending: true }).order('name'),
-      supabase.from('teams').select('*').order('score', { ascending: false }).order('name'),
       supabase
-        .from('scans')
-        .select('id, scanned_at, distance_meters, team_id, checkpoint_id, teams(name), checkpoints(name, points)')
-        .order('scanned_at', { ascending: false })
-        .limit(25),
-      supabase.from('game_state').select('*').limit(1).maybeSingle(),
-      supabase.from('checkpoints').select('is_public, reveals_checkpoint_id').limit(1),
+        .from('beacons')
+        .select('id, name, token, latitude, longitude, created_at')
+        .order('created_at', { ascending: true }),
+      supabase
+        .from('clues')
+        .select('id, step_number, content')
+        .order('step_number', { ascending: true }),
+      supabase
+        .from('teams')
+        .select('id, name, current_step, beacon_order, created_at')
+        .order('current_step', { ascending: false })
+        .order('name', { ascending: true }),
     ]);
 
-    if (cpErr) throw cpErr;
-    if (teamErr) throw teamErr;
-    if (scanErr) throw scanErr;
+    if (bErr) throw bErr;
+    if (cErr) throw cErr;
+    if (tErr) throw tErr;
 
     return NextResponse.json({
-      checkpoints: checkpoints || [],
+      beacons: beacons || [],
+      clues: clues || [],
       teams: teams || [],
-      recentScans: scans || [],
-      gameState: {
-        id: gameState?.id ?? 1,
-        is_frozen: Boolean(gameState?.is_frozen),
-        is_final_unlocked: Boolean(gameState?.is_final_unlocked ?? gameState?.sprint_final),
-      },
-      gameStateTableMissing: Boolean(gsErr),
-      visibilityColumnsMissing: Boolean(visColErr),
     });
   } catch {
-    return NextResponse.json({ error: 'Erreur lors du chargement des données admin.' }, { status: 500 });
+    return NextResponse.json(
+      { error: 'Erreur lors du chargement des données admin (vérifie le schéma Supabase).' },
+      { status: 500 }
+    );
   }
 }
 
 export async function POST(req: Request) {
-  if (!isAuthorized(req)) {
-    return NextResponse.json({ error: 'Code PIN administrateur invalide.' }, { status: 401 });
+  if (!isAdminAuthorized(req)) {
+    return NextResponse.json({ error: 'Mot de passe admin invalide.' }, { status: 401 });
   }
 
   try {
     const body = await req.json();
-    const name = typeof body.name === 'string' ? body.name.trim() : '';
-    const lat = Number(body.lat);
-    const lng = Number(body.lng);
-    const points = Number(body.points ?? 100);
+    const supabase = getServiceSupabase();
 
-    if (!name || Number.isNaN(lat) || Number.isNaN(lng)) {
-      return NextResponse.json(
-        { error: 'Nom, latitude et longitude valides requis.' },
-        { status: 400 }
-      );
+    if (body.action === 'verify_auth') {
+      return NextResponse.json({ ok: true });
     }
 
-    const id = (typeof body.id === 'string' && body.id.trim()) || generateCheckpointId();
-    const secret_token =
-      (typeof body.secret_token === 'string' && body.secret_token.trim()) || generateToken();
-    const backup_code =
-      (typeof body.backup_code === 'string' && body.backup_code.trim().toUpperCase()) ||
-      generateBackupCode();
-
-    const payload: Record<string, unknown> = {
-      id,
-      name,
-      lat,
-      lng,
-      points: Number.isNaN(points) ? 100 : points,
-      secret_token,
-      backup_code,
-      clue_text: typeof body.clue_text === 'string' ? body.clue_text.trim() : '',
-      is_final: Boolean(body.is_final),
-      is_public: Boolean(body.is_public),
-      reveals_checkpoint_id:
-        typeof body.reveals_checkpoint_id === 'string' && body.reveals_checkpoint_id.trim()
-          ? body.reveals_checkpoint_id.trim()
-          : null,
-    };
-
-    const { data, error } = await supabase
-      .from('checkpoints')
-      .insert(payload)
-      .select()
-      .single();
-
-    if (error) {
-      if (error.code === '42703' || error.code === 'PGRST204') {
-        return NextResponse.json(
-          {
-            error:
-              'Colonnes is_public / reveals_checkpoint_id absentes dans Supabase. Exécute le SQL de migration affiché en haut de la page.',
-          },
-          { status: 400 }
-        );
-      }
-      if (error.code === '23505') {
-        return NextResponse.json(
-          { error: 'Une balise avec cet ID ou code existe déjà.' },
-          { status: 409 }
-        );
-      }
-      return NextResponse.json({ error: error.message }, { status: 400 });
-    }
-
-    return NextResponse.json({ success: true, checkpoint: data }, { status: 201 });
-  } catch {
-    return NextResponse.json({ error: 'Erreur lors de la création de la balise.' }, { status: 500 });
-  }
-}
-
-export async function PATCH(req: Request) {
-  if (!isAuthorized(req)) {
-    return NextResponse.json({ error: 'Code PIN administrateur invalide.' }, { status: 401 });
-  }
-
-  try {
-    const body = await req.json();
-
-    if (body.action === 'calibrate') {
-      const { checkpointId, lat, lng } = body;
-      if (!checkpointId || lat == null || lng == null) {
-        return NextResponse.json({ error: 'Paramètres de calibrage manquants.' }, { status: 400 });
+    if (body.action === 'create_beacon') {
+      const name = typeof body.name === 'string' ? body.name.trim() : '';
+      if (!name) {
+        return NextResponse.json({ error: 'Le nom de la balise est requis.' }, { status: 400 });
       }
 
-      const { data, error } = await supabase
-        .from('checkpoints')
-        .update({ lat, lng })
-        .eq('id', checkpointId)
-        .select()
+      const lat =
+        body.latitude !== undefined && body.latitude !== null && body.latitude !== ''
+          ? Number(body.latitude)
+          : null;
+      const lng =
+        body.longitude !== undefined && body.longitude !== null && body.longitude !== ''
+          ? Number(body.longitude)
+          : null;
+
+      if ((lat !== null && Number.isNaN(lat)) || (lng !== null && Number.isNaN(lng))) {
+        return NextResponse.json({ error: 'Coordonnées GPS invalides.' }, { status: 400 });
+      }
+
+      const { data: beacon, error } = await supabase
+        .from('beacons')
+        .insert({ name, latitude: lat, longitude: lng })
+        .select('id, name, token, latitude, longitude, created_at')
         .single();
 
       if (error) throw error;
-      return NextResponse.json({ success: true, checkpoint: data });
+      return NextResponse.json({ beacon }, { status: 201 });
     }
 
-    if (body.action === 'update_checkpoint') {
-      const { checkpointId } = body;
-      if (!checkpointId) {
-        return NextResponse.json({ error: 'checkpointId manquant.' }, { status: 400 });
+    if (body.action === 'create_clue') {
+      const content = typeof body.content === 'string' ? body.content.trim() : '';
+      if (!content) {
+        return NextResponse.json({ error: "Le texte de l'indice est requis." }, { status: 400 });
       }
 
-      if (body.reveals_checkpoint_id && body.reveals_checkpoint_id === checkpointId) {
+      const { data: existingClues, error: listErr } = await supabase
+        .from('clues')
+        .select('step_number')
+        .order('step_number', { ascending: false })
+        .limit(1);
+
+      if (listErr) throw listErr;
+      const nextStep = existingClues && existingClues.length > 0 ? existingClues[0].step_number + 1 : 1;
+
+      const { data: clue, error } = await supabase
+        .from('clues')
+        .insert({ step_number: nextStep, content })
+        .select('id, step_number, content')
+        .single();
+
+      if (error) throw error;
+      return NextResponse.json({ clue }, { status: 201 });
+    }
+
+    if (body.action === 'generate_routes') {
+      const [{ data: beacons, error: bErr }, { data: teams, error: tErr }] = await Promise.all([
+        supabase.from('beacons').select('id'),
+        supabase.from('teams').select('id'),
+      ]);
+
+      if (bErr) throw bErr;
+      if (tErr) throw tErr;
+
+      const beaconIds = (beacons || []).map((b) => b.id as string);
+      const teamIds = (teams || []).map((t) => t.id as string);
+
+      if (beaconIds.length === 0) {
         return NextResponse.json(
-          { error: 'Une balise ne peut pas se révéler elle-même.' },
+          { error: 'Ajoute au moins une balise avant de générer les parcours.' },
+          { status: 400 }
+        );
+      }
+      if (teamIds.length === 0) {
+        return NextResponse.json(
+          { error: 'Aucune équipe inscrite pour le moment.' },
           { status: 400 }
         );
       }
 
-      const updates: Record<string, unknown> = {};
-      if (typeof body.name === 'string') updates.name = body.name.trim();
-      if (body.lat != null && !Number.isNaN(Number(body.lat))) updates.lat = Number(body.lat);
-      if (body.lng != null && !Number.isNaN(Number(body.lng))) updates.lng = Number(body.lng);
-      if (body.points != null && !Number.isNaN(Number(body.points))) updates.points = Number(body.points);
-      if (typeof body.clue_text === 'string') updates.clue_text = body.clue_text.trim();
-      if (typeof body.backup_code === 'string') updates.backup_code = body.backup_code.trim().toUpperCase();
-      if (typeof body.is_final === 'boolean') updates.is_final = body.is_final;
-      if (typeof body.is_public === 'boolean') updates.is_public = body.is_public;
-      if ('reveals_checkpoint_id' in body) {
-        updates.reveals_checkpoint_id =
-          typeof body.reveals_checkpoint_id === 'string' && body.reveals_checkpoint_id.trim()
-            ? body.reveals_checkpoint_id.trim()
-            : null;
+      // Répartition uniforme au départ : cycles mélangés des X balises
+      const startPool: string[] = [];
+      while (startPool.length < teamIds.length) {
+        startPool.push(...shuffleArray(beaconIds));
       }
 
-      const { data, error } = await supabase
-        .from('checkpoints')
-        .update(updates)
-        .eq('id', checkpointId)
-        .select()
-        .single();
+      const shuffledTeams = shuffleArray(teamIds);
+      const updates = shuffledTeams.map((teamId, idx) => {
+        const startBeacon = startPool[idx];
+        const remaining = shuffleArray(beaconIds.filter((id) => id !== startBeacon));
+        return {
+          teamId,
+          beaconOrder: [startBeacon, ...remaining],
+        };
+      });
 
-      if (error) {
-        if (error.code === '42703' || error.code === 'PGRST204') {
-          return NextResponse.json(
-            {
-              error:
-                'Colonnes is_public / reveals_checkpoint_id absentes dans Supabase. Exécute le SQL de migration affiché en haut de la page.',
-            },
-            { status: 400 }
-          );
-        }
-        return NextResponse.json({ error: error.message }, { status: 400 });
-      }
+      // Réinitialiser les scans et sauvegarder chaque parcours unique
+      await supabase.from('scans').delete().in('team_id', teamIds);
 
-      return NextResponse.json({ success: true, checkpoint: data });
-    }
-
-    if (body.action === 'toggle_game_state') {
-      const updates: { is_frozen?: boolean; is_final_unlocked?: boolean; updated_at: string } = {
-        updated_at: new Date().toISOString(),
-      };
-      if (typeof body.is_frozen === 'boolean') updates.is_frozen = body.is_frozen;
-      if (typeof body.is_final_unlocked === 'boolean') {
-        updates.is_final_unlocked = body.is_final_unlocked;
-      }
-
-      const { data: existing } = await supabase
-        .from('game_state')
-        .select('id')
-        .limit(1)
-        .maybeSingle();
-
-      const targetId = existing?.id ?? 1;
-      const { data, error } = await supabase
-        .from('game_state')
-        .upsert({ id: targetId, ...updates })
-        .select()
-        .single();
-
-      if (error) {
-        return NextResponse.json(
-          { error: 'Impossible de mettre à jour game_state dans Supabase.' },
-          { status: 500 }
-        );
+      for (const item of updates) {
+        const { error: updErr } = await supabase
+          .from('teams')
+          .update({
+            beacon_order: item.beaconOrder,
+            current_step: 0,
+          })
+          .eq('id', item.teamId);
+        if (updErr) throw updErr;
       }
 
       return NextResponse.json({
         success: true,
-        gameState: {
-          id: data.id,
-          is_frozen: Boolean(data.is_frozen),
-          is_final_unlocked: Boolean(data.is_final_unlocked ?? data.sprint_final),
-        },
+        teamsCount: teamIds.length,
+        beaconsCount: beaconIds.length,
       });
     }
 
     return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });
   } catch {
-    return NextResponse.json({ error: 'Erreur serveur lors de la mise à jour.' }, { status: 500 });
+    return NextResponse.json({ error: 'Erreur serveur admin.' }, { status: 500 });
+  }
+}
+
+export async function PATCH(req: Request) {
+  if (!isAdminAuthorized(req)) {
+    return NextResponse.json({ error: 'Mot de passe admin invalide.' }, { status: 401 });
+  }
+
+  try {
+    const body = await req.json();
+    const supabase = getServiceSupabase();
+
+    if (body.action === 'update_beacon') {
+      const { id } = body;
+      if (!id) {
+        return NextResponse.json({ error: 'ID de balise manquant.' }, { status: 400 });
+      }
+
+      const updates: Record<string, unknown> = {};
+      if (typeof body.name === 'string' && body.name.trim()) {
+        updates.name = body.name.trim();
+      }
+      if ('latitude' in body) {
+        updates.latitude =
+          body.latitude === null || body.latitude === '' ? null : Number(body.latitude);
+      }
+      if ('longitude' in body) {
+        updates.longitude =
+          body.longitude === null || body.longitude === '' ? null : Number(body.longitude);
+      }
+
+      const { data: beacon, error } = await supabase
+        .from('beacons')
+        .update(updates)
+        .eq('id', id)
+        .select('id, name, token, latitude, longitude, created_at')
+        .single();
+
+      if (error) throw error;
+      return NextResponse.json({ beacon });
+    }
+
+    if (body.action === 'update_clue') {
+      const { id, content } = body;
+      if (!id || typeof content !== 'string' || !content.trim()) {
+        return NextResponse.json({ error: "Texte d'indice invalide." }, { status: 400 });
+      }
+
+      const { data: clue, error } = await supabase
+        .from('clues')
+        .update({ content: content.trim() })
+        .eq('id', id)
+        .select('id, step_number, content')
+        .single();
+
+      if (error) throw error;
+      return NextResponse.json({ clue });
+    }
+
+    if (body.action === 'reorder_clue') {
+      const { id, direction } = body;
+      if (!id || (direction !== 'up' && direction !== 'down')) {
+        return NextResponse.json({ error: 'Paramètres de réordonnancement invalides.' }, { status: 400 });
+      }
+
+      const { data: clues, error: listErr } = await supabase
+        .from('clues')
+        .select('id, step_number, content')
+        .order('step_number', { ascending: true });
+
+      if (listErr) throw listErr;
+      const list = clues || [];
+      const idx = list.findIndex((c) => c.id === id);
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+
+      if (idx === -1 || swapIdx < 0 || swapIdx >= list.length) {
+        return NextResponse.json({ error: 'Déplacement impossible.' }, { status: 400 });
+      }
+
+      const current = list[idx];
+      const neighbor = list[swapIdx];
+      const tempStep = 999999;
+
+      // Échange atomique en 3 étapes pour respecter UNIQUE(step_number) et CHECK (>= 1)
+      const { error: e1 } = await supabase
+        .from('clues')
+        .update({ step_number: tempStep })
+        .eq('id', current.id);
+      if (e1) throw e1;
+
+      const { error: e2 } = await supabase
+        .from('clues')
+        .update({ step_number: current.step_number })
+        .eq('id', neighbor.id);
+      if (e2) throw e2;
+
+      const { error: e3 } = await supabase
+        .from('clues')
+        .update({ step_number: neighbor.step_number })
+        .eq('id', current.id);
+      if (e3) throw e3;
+
+      return NextResponse.json({ success: true });
+    }
+
+    return NextResponse.json({ error: 'Action PATCH non reconnue.' }, { status: 400 });
+  } catch {
+    return NextResponse.json({ error: 'Erreur lors de la mise à jour.' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: Request) {
-  if (!isAuthorized(req)) {
-    return NextResponse.json({ error: 'Code PIN administrateur invalide.' }, { status: 401 });
+  if (!isAdminAuthorized(req)) {
+    return NextResponse.json({ error: 'Mot de passe admin invalide.' }, { status: 401 });
   }
 
   try {
     const { searchParams } = new URL(req.url);
-    const checkpointId = searchParams.get('id');
-    if (!checkpointId) {
-      return NextResponse.json({ error: 'ID de balise manquant.' }, { status: 400 });
+    const type = searchParams.get('type');
+    const id = searchParams.get('id');
+
+    if (!type || !id) {
+      return NextResponse.json({ error: 'Paramètres manquants.' }, { status: 400 });
     }
 
-    // Détacher d'éventuelles balises pointant vers celle-ci (sans échouer si la colonne n'existe pas)
-    await supabase
-      .from('checkpoints')
-      .update({ reveals_checkpoint_id: null })
-      .eq('reveals_checkpoint_id', checkpointId);
+    const supabase = getServiceSupabase();
 
-    const { error } = await supabase.from('checkpoints').delete().eq('id', checkpointId);
-    if (error) {
-      return NextResponse.json(
-        { error: `Suppression impossible (${error.message}).` },
-        { status: 400 }
-      );
+    if (type === 'beacon') {
+      const { error } = await supabase.from('beacons').delete().eq('id', id);
+      if (error) throw error;
+
+      // Retirer la balise supprimée des beacon_order existants et ajuster current_step
+      const { data: teams } = await supabase
+        .from('teams')
+        .select('id, current_step, beacon_order');
+
+      for (const t of teams || []) {
+        const order = (t.beacon_order as string[]) || [];
+        const removedIndex = order.indexOf(id);
+        if (removedIndex !== -1) {
+          const nextOrder = order.filter((bid) => bid !== id);
+          const nextStep =
+            removedIndex < Number(t.current_step || 0)
+              ? Math.max(0, Number(t.current_step) - 1)
+              : Math.min(Number(t.current_step || 0), nextOrder.length);
+          await supabase
+            .from('teams')
+            .update({ beacon_order: nextOrder, current_step: nextStep })
+            .eq('id', t.id);
+        }
+      }
+
+      return NextResponse.json({ success: true });
     }
 
-    return NextResponse.json({ success: true });
+    if (type === 'clue') {
+      const { error } = await supabase.from('clues').delete().eq('id', id);
+      if (error) throw error;
+
+      // Ré-indexer les indices restants de 1 à N
+      const { data: remaining } = await supabase
+        .from('clues')
+        .select('id, step_number')
+        .order('step_number', { ascending: true });
+
+      const list = remaining || [];
+      for (let i = 0; i < list.length; i++) {
+        if (list[i].step_number !== i + 1) {
+          await supabase
+            .from('clues')
+            .update({ step_number: i + 1 })
+            .eq('id', list[i].id);
+        }
+      }
+
+      return NextResponse.json({ success: true });
+    }
+
+    if (type === 'team') {
+      const { error } = await supabase.from('teams').delete().eq('id', id);
+      if (error) throw error;
+      return NextResponse.json({ success: true });
+    }
+
+    return NextResponse.json({ error: 'Type non supporté.' }, { status: 400 });
   } catch {
     return NextResponse.json({ error: 'Erreur lors de la suppression.' }, { status: 500 });
   }
