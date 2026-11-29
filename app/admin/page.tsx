@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
+import AdminQrModal from '@/components/AdminQrModal';
 
 type AdminCheckpoint = {
   id: string;
@@ -9,8 +10,12 @@ type AdminCheckpoint = {
   lat: number;
   lng: number;
   points: number;
+  secret_token: string;
   backup_code?: string;
+  clue_text?: string;
   is_final?: boolean;
+  is_public?: boolean;
+  reveals_checkpoint_id?: string | null;
 };
 
 type AdminTeam = {
@@ -33,7 +38,19 @@ type RecentScan = {
 type GameState = {
   id?: number;
   is_frozen: boolean;
-  sprint_final: boolean;
+  is_final_unlocked: boolean;
+};
+
+const EMPTY_FORM = {
+  name: '',
+  lat: '',
+  lng: '',
+  points: '100',
+  backup_code: '',
+  clue_text: '',
+  is_public: true,
+  is_final: false,
+  reveals_checkpoint_id: '',
 };
 
 export default function AdminPage() {
@@ -41,19 +58,42 @@ export default function AdminPage() {
   const [adminPin, setAdminPin] = useState<string | null>(null);
   const [authError, setAuthError] = useState('');
 
-  const [activeTab, setActiveTab] = useState<'calibrate' | 'live'>('live');
+  const [activeTab, setActiveTab] = useState<'checkpoints' | 'live'>('checkpoints');
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const [checkpoints, setCheckpoints] = useState<AdminCheckpoint[]>([]);
   const [teams, setTeams] = useState<AdminTeam[]>([]);
   const [recentScans, setRecentScans] = useState<RecentScan[]>([]);
-  const [gameState, setGameState] = useState<GameState>({ is_frozen: false, sprint_final: false });
+  const [gameState, setGameState] = useState<GameState>({
+    is_frozen: false,
+    is_final_unlocked: false,
+  });
   const [gameStateTableMissing, setGameStateTableMissing] = useState(false);
+  const [visibilityColumnsMissing, setVisibilityColumnsMissing] = useState(false);
+
   const [calibratingId, setCalibratingId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [qrTarget, setQrTarget] = useState<AdminCheckpoint | null>(null);
+
+  const applyAdminPayload = (data: {
+    checkpoints?: AdminCheckpoint[];
+    teams?: AdminTeam[];
+    recentScans?: RecentScan[];
+    gameState?: GameState;
+    gameStateTableMissing?: boolean;
+    visibilityColumnsMissing?: boolean;
+  }) => {
+    setCheckpoints(data.checkpoints || []);
+    setTeams(data.teams || []);
+    setRecentScans(data.recentScans || []);
+    setGameState(data.gameState || { is_frozen: false, is_final_unlocked: false });
+    setGameStateTableMissing(Boolean(data.gameStateTableMissing));
+    setVisibilityColumnsMissing(Boolean(data.visibilityColumnsMissing));
+  };
 
   const fetchAdminData = useCallback(async (pin: string) => {
-    setLoading(true);
     try {
       const res = await fetch('/api/admin', {
         headers: { 'x-admin-pin': pin },
@@ -69,11 +109,8 @@ export default function AdminPage() {
         setStatusMsg(`❌ ${data.error || 'Erreur de chargement'}`);
         return;
       }
-      setCheckpoints(data.checkpoints || []);
-      setTeams(data.teams || []);
-      setRecentScans(data.recentScans || []);
-      setGameState(data.gameState || { is_frozen: false, sprint_final: false });
-      setGameStateTableMissing(Boolean(data.gameStateTableMissing));
+      setAdminPin(pin);
+      applyAdminPayload(data);
     } catch {
       setStatusMsg('❌ Impossible de contacter le serveur.');
     } finally {
@@ -83,10 +120,10 @@ export default function AdminPage() {
 
   useEffect(() => {
     const savedPin = sessionStorage.getItem('cse_admin_pin');
-    if (savedPin) {
-      setAdminPin(savedPin);
-      fetchAdminData(savedPin);
-    }
+    if (!savedPin) return;
+    queueMicrotask(() => {
+      void fetchAdminData(savedPin);
+    });
   }, [fetchAdminData]);
 
   // Abonnement Supabase Realtime pour le classement et les scans en direct
@@ -126,11 +163,130 @@ export default function AdminPage() {
     sessionStorage.setItem('cse_admin_pin', trimmed);
     setAdminPin(trimmed);
     const data = await res.json();
-    setCheckpoints(data.checkpoints || []);
-    setTeams(data.teams || []);
-    setRecentScans(data.recentScans || []);
-    setGameState(data.gameState || { is_frozen: false, sprint_final: false });
-    setGameStateTableMissing(Boolean(data.gameStateTableMissing));
+    applyAdminPayload(data);
+  };
+
+  const fillFormWithCurrentGps = () => {
+    if (!navigator.geolocation) {
+      setStatusMsg('❌ Géolocalisation indisponible sur cet appareil.');
+      return;
+    }
+    setStatusMsg('📡 Acquisition de ta position GPS actuelle...');
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        const lat = pos.coords.latitude.toFixed(6);
+        const lng = pos.coords.longitude.toFixed(6);
+        setForm((prev) => ({ ...prev, lat, lng }));
+        setStatusMsg(`✅ Coordonnées GPS remplies (${lat}, ${lng} — ±${Math.round(pos.coords.accuracy)}m)`);
+      },
+      () => setStatusMsg('❌ Impossible de récupérer ta position GPS.'),
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
+    );
+  };
+
+  const handleCreateCheckpoint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adminPin) return;
+    setCreating(true);
+    setStatusMsg(null);
+
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-pin': adminPin,
+        },
+        body: JSON.stringify({
+          name: form.name,
+          lat: Number(form.lat),
+          lng: Number(form.lng),
+          points: Number(form.points || 100),
+          backup_code: form.backup_code || undefined,
+          clue_text: form.clue_text,
+          is_public: form.is_public,
+          is_final: form.is_final,
+          reveals_checkpoint_id: form.reveals_checkpoint_id || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error}`);
+        return;
+      }
+
+      setCheckpoints((prev) => [...prev, data.checkpoint]);
+      setForm(EMPTY_FORM);
+      setStatusMsg(
+        `✅ Balise "${data.checkpoint.name}" enregistrée (${data.checkpoint.is_public ? 'Publique' : 'Privée'}) !`
+      );
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors de la création.');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const handleUpdateCheckpoint = async (
+    checkpointId: string,
+    updates: Partial<AdminCheckpoint>,
+    successText: string
+  ) => {
+    if (!adminPin) return;
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-pin': adminPin,
+        },
+        body: JSON.stringify({
+          action: 'update_checkpoint',
+          checkpointId,
+          ...updates,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error}`);
+        return;
+      }
+      setCheckpoints((prev) =>
+        prev.map((item) => (item.id === checkpointId ? data.checkpoint : item))
+      );
+      setStatusMsg(successText);
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors de la mise à jour.');
+    }
+  };
+
+  const handleDeleteCheckpoint = async (cp: AdminCheckpoint) => {
+    if (!adminPin) return;
+    if (!window.confirm(`Supprimer définitivement la balise "${cp.name}" (${cp.id}) ?`)) return;
+
+    try {
+      const res = await fetch(`/api/admin?id=${encodeURIComponent(cp.id)}`, {
+        method: 'DELETE',
+        headers: { 'x-admin-pin': adminPin },
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error}`);
+        return;
+      }
+      setCheckpoints((prev) =>
+        prev
+          .filter((item) => item.id !== cp.id)
+          .map((item) =>
+            item.reveals_checkpoint_id === cp.id
+              ? { ...item, reveals_checkpoint_id: null }
+              : item
+          )
+      );
+      setStatusMsg(`🗑️ Balise "${cp.name}" supprimée.`);
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors de la suppression.');
+    }
   };
 
   const handleCalibrate = (cp: AdminCheckpoint) => {
@@ -186,7 +342,7 @@ export default function AdminPage() {
     );
   };
 
-  const handleToggleGameState = async (field: 'is_frozen' | 'sprint_final') => {
+  const handleToggleGameState = async (field: 'is_frozen' | 'is_final_unlocked') => {
     if (!adminPin) return;
     const nextValue = !gameState[field];
 
@@ -264,6 +420,12 @@ export default function AdminPage() {
     );
   }
 
+  const checkpointById = new Map(checkpoints.map((cp) => [cp.id, cp]));
+  const qrRevealedTargetName =
+    qrTarget?.reveals_checkpoint_id
+      ? checkpointById.get(qrTarget.reveals_checkpoint_id)?.name || qrTarget.reveals_checkpoint_id
+      : null;
+
   return (
     <div className="min-h-screen bg-slate-950 text-white pb-12">
       {/* Header */}
@@ -277,7 +439,7 @@ export default function AdminPage() {
                   Freeze actif
                 </span>
               )}
-              {gameState.sprint_final && (
+              {gameState.is_final_unlocked && (
                 <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/40">
                   Sprint Final
                 </span>
@@ -312,6 +474,17 @@ export default function AdminPage() {
         <div className="grid grid-cols-2 gap-2 bg-slate-900 p-1 rounded-xl border border-slate-800">
           <button
             type="button"
+            onClick={() => setActiveTab('checkpoints')}
+            className={`py-2.5 rounded-lg text-sm font-semibold transition ${
+              activeTab === 'checkpoints'
+                ? 'bg-blue-600 text-white shadow'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            📍 Balises & QR Codes
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('live')}
             className={`py-2.5 rounded-lg text-sm font-semibold transition ${
               activeTab === 'live'
@@ -320,17 +493,6 @@ export default function AdminPage() {
             }`}
           >
             🏆 Classement & Contrôle
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveTab('calibrate')}
-            className={`py-2.5 rounded-lg text-sm font-semibold transition ${
-              activeTab === 'calibrate'
-                ? 'bg-blue-600 text-white shadow'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            📍 Calibrage Terrain
           </button>
         </div>
 
@@ -348,26 +510,345 @@ export default function AdminPage() {
           </div>
         )}
 
+        {/* Alerte migration SQL visibilité & liaison */}
+        {visibilityColumnsMissing && (
+          <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-4 text-xs text-amber-200 space-y-2">
+            <p className="font-semibold">
+              ⚠️ Migration requise dans Supabase pour le mode Publique/Privée et la liaison QR Code :
+            </p>
+            <p>Exécute ces 3 lignes dans Supabase → SQL Editor puis clique sur 🔄 :</p>
+            <pre className="bg-slate-950 p-2.5 rounded-lg overflow-x-auto text-[11px] text-slate-300">
+{`ALTER TABLE public.checkpoints
+  ADD COLUMN IF NOT EXISTS is_public boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS reveals_checkpoint_id text REFERENCES public.checkpoints(id) ON DELETE SET NULL;`}
+            </pre>
+          </div>
+        )}
+
         {/* Alerte si table game_state absente */}
         {gameStateTableMissing && (
           <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-4 text-xs text-amber-200 space-y-2">
             <p className="font-semibold">
               ⚠️ La table <code>game_state</code> n&apos;existe pas encore dans Supabase.
             </p>
-            <p>Exécute ce SQL dans Supabase pour activer Freeze & Sprint Final :</p>
             <pre className="bg-slate-950 p-2.5 rounded-lg overflow-x-auto text-[11px] text-slate-300">
 {`create table if not exists game_state (
   id int primary key default 1,
   is_frozen boolean default false,
-  sprint_final boolean default false,
+  is_final_unlocked boolean default false,
   updated_at timestamptz default now()
 );
-insert into game_state (id, is_frozen, sprint_final) values (1, false, false) on conflict do nothing;`}
+insert into game_state (id, is_frozen, is_final_unlocked) values (1, false, false) on conflict do nothing;`}
             </pre>
           </div>
         )}
 
-        {/* ONGLET 1 : CLASSEMENT LIVE & CONTROLE */}
+        {/* ONGLET 1 : BALISES, VISIBILITÉ, LIAISON & QR CODES */}
+        {activeTab === 'checkpoints' && (
+          <div className="space-y-6">
+            {/* Formulaire d'ajout d'une balise */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-bold text-sm">➕ Enregistrer une nouvelle balise</h2>
+                <button
+                  type="button"
+                  onClick={fillFormWithCurrentGps}
+                  className="text-xs bg-slate-800 hover:bg-slate-700 px-3 py-1.5 rounded-lg font-medium text-blue-300"
+                >
+                  📡 Mon GPS actuel
+                </button>
+              </div>
+
+              <form onSubmit={handleCreateCheckpoint} className="space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                      Nom de la balise *
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={form.name}
+                      onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      placeholder="Ex: Départ Test / Cachette Secrète"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-blue-500 outline-none"
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                        Points
+                      </label>
+                      <input
+                        type="number"
+                        value={form.points}
+                        onChange={(e) => setForm({ ...form, points: e.target.value })}
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm outline-none"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                        Code secours
+                      </label>
+                      <input
+                        type="text"
+                        maxLength={6}
+                        value={form.backup_code}
+                        onChange={(e) =>
+                          setForm({ ...form, backup_code: e.target.value.toUpperCase() })
+                        }
+                        placeholder="Auto"
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm uppercase font-mono outline-none"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                      Latitude *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={form.lat}
+                      onChange={(e) => setForm({ ...form, lat: e.target.value })}
+                      placeholder="44.958000"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                      Longitude *
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      required
+                      value={form.lng}
+                      onChange={(e) => setForm({ ...form, lng: e.target.value })}
+                      placeholder="6.803000"
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm font-mono outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                    Indice affiché après scan
+                  </label>
+                  <input
+                    type="text"
+                    value={form.clue_text}
+                    onChange={(e) => setForm({ ...form, clue_text: e.target.value })}
+                    placeholder="Ex: Cherche près de l'entrée nord..."
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm outline-none"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                      Visibilité sur la carte joueur
+                    </label>
+                    <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800">
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, is_public: true })}
+                        className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                          form.is_public
+                            ? 'bg-emerald-600 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        🌍 Publique
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setForm({ ...form, is_public: false })}
+                        className={`py-1.5 rounded-lg text-xs font-semibold transition ${
+                          !form.is_public
+                            ? 'bg-purple-600 text-white'
+                            : 'text-slate-400 hover:text-white'
+                        }`}
+                      >
+                        🔒 Privée
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                      🔗 Scanner son QR/NFC révèle :
+                    </label>
+                    <select
+                      value={form.reveals_checkpoint_id}
+                      onChange={(e) =>
+                        setForm({ ...form, reveals_checkpoint_id: e.target.value })
+                      }
+                      className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none"
+                    >
+                      <option value="">Aucune balise</option>
+                      {checkpoints.map((cp) => (
+                        <option key={cp.id} value={cp.id}>
+                          {cp.is_public ? '🌍' : '🔒'} {cp.name} ({cp.id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={form.is_final}
+                    onChange={(e) => setForm({ ...form, is_final: e.target.checked })}
+                    className="rounded border-slate-700 bg-slate-950"
+                  />
+                  <span>🔥 Balise finale (Sprint Final / Cachette du Fût)</span>
+                </label>
+
+                <button
+                  type="submit"
+                  disabled={creating}
+                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-sm font-bold transition"
+                >
+                  {creating ? 'Enregistrement...' : 'Enregistrer la balise'}
+                </button>
+              </form>
+            </section>
+
+            {/* Liste des balises existantes */}
+            <section className="space-y-3">
+              <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
+                Balises configurées ({checkpoints.length})
+              </h2>
+
+              {checkpoints.map((cp) => {
+                const targetCp = cp.reveals_checkpoint_id
+                  ? checkpointById.get(cp.reveals_checkpoint_id)
+                  : null;
+
+                return (
+                  <div
+                    key={cp.id}
+                    className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <h3 className="font-bold text-sm">{cp.name}</h3>
+                          <span
+                            className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                              cp.is_public
+                                ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                                : 'bg-purple-500/15 text-purple-300 border-purple-500/40'
+                            }`}
+                          >
+                            {cp.is_public ? '🌍 Publique' : '🔒 Privée'}
+                          </span>
+                          {cp.is_final && (
+                            <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/40">
+                              Finale
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-400 mt-0.5">
+                          ID: <span className="font-mono">{cp.id}</span> • +{cp.points} pts
+                          {cp.backup_code ? ` • Secours : ${cp.backup_code}` : ''}
+                        </p>
+                        {targetCp && (
+                          <p className="text-xs text-purple-300 mt-1">
+                            🔓 Son QR/NFC révèle : <strong>{targetCp.name}</strong>
+                          </p>
+                        )}
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-400 text-right shrink-0">
+                        {cp.lat.toFixed(5)},<br />
+                        {cp.lng.toFixed(5)}
+                      </span>
+                    </div>
+
+                    {/* Liaison vers une balise privée */}
+                    <div>
+                      <label className="block text-[11px] text-slate-400 mb-1">
+                        🔗 Lier le QR Code / NFC de cette balise pour révéler :
+                      </label>
+                      <select
+                        value={cp.reveals_checkpoint_id || ''}
+                        onChange={(e) =>
+                          handleUpdateCheckpoint(
+                            cp.id,
+                            { reveals_checkpoint_id: e.target.value || null },
+                            e.target.value
+                              ? `🔗 "${cp.name}" révèle maintenant "${checkpointById.get(e.target.value)?.name || e.target.value}".`
+                              : `🔗 Liaison supprimée sur "${cp.name}".`
+                          )
+                        }
+                        className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200 outline-none"
+                      >
+                        <option value="">Aucune balise révélée</option>
+                        {checkpoints
+                          .filter((other) => other.id !== cp.id)
+                          .map((other) => (
+                            <option key={other.id} value={other.id}>
+                              {other.is_public ? '🌍' : '🔒'} {other.name} ({other.id})
+                            </option>
+                          ))}
+                      </select>
+                    </div>
+
+                    {/* Actions rapides */}
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setQrTarget(cp)}
+                        className="py-2 px-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-xl text-xs font-semibold transition"
+                      >
+                        📱 QR / NFC
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdateCheckpoint(
+                            cp.id,
+                            { is_public: !cp.is_public },
+                            `✅ "${cp.name}" est maintenant ${!cp.is_public ? 'Publique' : 'Privée'}.`
+                          )
+                        }
+                        className="py-2 px-2.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold transition"
+                      >
+                        {cp.is_public ? '🔒 Passer Privée' : '🌍 Passer Publique'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={calibratingId === cp.id}
+                        onClick={() => handleCalibrate(cp)}
+                        className="py-2 px-2.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 disabled:opacity-50 rounded-xl text-xs font-semibold transition"
+                      >
+                        {calibratingId === cp.id ? '📡 GPS...' : '📍 Calibrer GPS'}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteCheckpoint(cp)}
+                        className="py-2 px-2.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 rounded-xl text-xs font-semibold transition"
+                      >
+                        🗑️ Supprimer
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </section>
+          </div>
+        )}
+
+        {/* ONGLET 2 : CLASSEMENT LIVE & CONTROLE */}
         {activeTab === 'live' && (
           <div className="space-y-6">
             {/* Contrôles globaux */}
@@ -385,7 +866,9 @@ insert into game_state (id, is_frozen, sprint_final) values (1, false, false) on
                   <span className="font-bold text-sm">⏸️ Freeze de midi</span>
                   <span
                     className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                      gameState.is_frozen ? 'bg-sky-500 text-slate-950' : 'bg-slate-800 text-slate-400'
+                      gameState.is_frozen
+                        ? 'bg-sky-500 text-slate-950'
+                        : 'bg-slate-800 text-slate-400'
                     }`}
                   >
                     {gameState.is_frozen ? 'ON' : 'OFF'}
@@ -398,9 +881,9 @@ insert into game_state (id, is_frozen, sprint_final) values (1, false, false) on
 
               <button
                 type="button"
-                onClick={() => handleToggleGameState('sprint_final')}
+                onClick={() => handleToggleGameState('is_final_unlocked')}
                 className={`p-4 rounded-2xl border text-left transition ${
-                  gameState.sprint_final
+                  gameState.is_final_unlocked
                     ? 'bg-orange-500/20 border-orange-400 text-orange-100'
                     : 'bg-slate-900 border-slate-800 text-slate-200 hover:border-slate-700'
                 }`}
@@ -409,12 +892,12 @@ insert into game_state (id, is_frozen, sprint_final) values (1, false, false) on
                   <span className="font-bold text-sm">🔥 Sprint Final (14h30)</span>
                   <span
                     className={`text-xs font-bold px-2 py-0.5 rounded-full ${
-                      gameState.sprint_final
+                      gameState.is_final_unlocked
                         ? 'bg-orange-500 text-slate-950'
                         : 'bg-slate-800 text-slate-400'
                     }`}
                   >
-                    {gameState.sprint_final ? 'ON' : 'OFF'}
+                    {gameState.is_final_unlocked ? 'ON' : 'OFF'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-400">
@@ -430,13 +913,21 @@ insert into game_state (id, is_frozen, sprint_final) values (1, false, false) on
               </h2>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800">
                 {teams.length === 0 ? (
-                  <p className="p-4 text-sm text-slate-400 text-center">Aucune équipe enregistrée.</p>
+                  <p className="p-4 text-sm text-slate-400 text-center">
+                    Aucune équipe enregistrée.
+                  </p>
                 ) : (
                   teams.map((t, index) => (
                     <div key={t.id} className="px-4 py-3 flex items-center justify-between">
                       <div className="flex items-center gap-3">
                         <span className="w-6 text-center font-bold text-sm text-slate-400">
-                          {index === 0 ? '🥇' : index === 1 ? '🥈' : index === 2 ? '🥉' : `${index + 1}.`}
+                          {index === 0
+                            ? '🥇'
+                            : index === 1
+                              ? '🥈'
+                              : index === 2
+                                ? '🥉'
+                                : `${index + 1}.`}
                         </span>
                         <span className="font-semibold text-sm">{t.name}</span>
                       </div>
@@ -456,12 +947,19 @@ insert into game_state (id, is_frozen, sprint_final) values (1, false, false) on
               </h2>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800">
                 {recentScans.length === 0 ? (
-                  <p className="p-4 text-sm text-slate-400 text-center">Aucun scan pour le moment.</p>
+                  <p className="p-4 text-sm text-slate-400 text-center">
+                    Aucun scan pour le moment.
+                  </p>
                 ) : (
                   recentScans.map((scan) => (
-                    <div key={scan.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
+                    <div
+                      key={scan.id}
+                      className="px-4 py-2.5 flex items-center justify-between text-xs"
+                    >
                       <div>
-                        <span className="font-semibold text-white">{scan.teams?.name || 'Équipe'}</span>
+                        <span className="font-semibold text-white">
+                          {scan.teams?.name || 'Équipe'}
+                        </span>
                         <span className="text-slate-400"> → </span>
                         <span className="text-blue-400 font-medium">
                           {scan.checkpoints?.name || 'Balise'}
@@ -486,54 +984,13 @@ insert into game_state (id, is_frozen, sprint_final) values (1, false, false) on
             </section>
           </div>
         )}
-
-        {/* ONGLET 2 : CALIBRAGE TERRAIN */}
-        {activeTab === 'calibrate' && (
-          <div className="space-y-3">
-            <p className="text-xs text-slate-400">
-              Place-toi à côté de chaque balise sur les pistes et appuie sur le bouton pour enregistrer ses coordonnées GPS exactes.
-            </p>
-
-            {checkpoints.map((cp) => (
-              <div
-                key={cp.id}
-                className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-3"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <h3 className="font-bold text-sm">{cp.name}</h3>
-                      {cp.is_final && (
-                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/40">
-                          Finale
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      +{cp.points} pts
-                      {cp.backup_code ? ` • Code secours : ${cp.backup_code}` : ''}
-                    </p>
-                  </div>
-                  <span className="text-[11px] font-mono text-slate-400 text-right">
-                    {cp.lat.toFixed(5)}, {cp.lng.toFixed(5)}
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={calibratingId === cp.id}
-                  onClick={() => handleCalibrate(cp)}
-                  className="w-full py-2.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-sm font-semibold transition active:scale-[0.99]"
-                >
-                  {calibratingId === cp.id
-                    ? '📡 Acquisition GPS...'
-                    : '📍 Calibrer avec mon GPS actuel'}
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
       </main>
+
+      <AdminQrModal
+        checkpoint={qrTarget}
+        revealedTargetName={qrRevealedTargetName}
+        onClose={() => setQrTarget(null)}
+      />
     </div>
   );
 }

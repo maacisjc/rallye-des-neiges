@@ -71,12 +71,34 @@ export async function POST(req: Request) {
 
     await supabase.rpc('increment_score', { row_id: teamId, x: checkpoint.points });
 
+    let revealedCheckpoint: {
+      id: string;
+      name: string;
+      lat: number;
+      lng: number;
+      points: number;
+      is_final: boolean;
+    } | null = null;
+
+    if (checkpoint.reveals_checkpoint_id) {
+      const { data: targetCp } = await supabase
+        .from('checkpoints')
+        .select('id, name, lat, lng, points, is_final')
+        .eq('id', checkpoint.reveals_checkpoint_id)
+        .maybeSingle();
+
+      if (targetCp) {
+        revealedCheckpoint = targetCp;
+      }
+    }
+
     return NextResponse.json({
       success: true,
       checkpointName: checkpoint.name,
       points: checkpoint.points,
       clue: checkpoint.clue_text,
       isFinal: checkpoint.is_final,
+      revealedCheckpoint,
     });
   } catch {
     return NextResponse.json({ error: 'Erreur serveur lors de la validation.' }, { status: 500 });

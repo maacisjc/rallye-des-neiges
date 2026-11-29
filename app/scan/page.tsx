@@ -9,6 +9,13 @@ function ScanProcessor() {
   const [status, setStatus] = useState<'locating' | 'validating' | 'success' | 'error' | 'offline'>('locating');
   const [message, setMessage] = useState('Acquisition GPS en cours...');
   const [clue, setClue] = useState<string | null>(null);
+  const [revealedCheckpoint, setRevealedCheckpoint] = useState<{
+    id: string;
+    name: string;
+    lat: number;
+    lng: number;
+    points: number;
+  } | null>(null);
 
   useEffect(() => {
     const teamId = localStorage.getItem('cse_team_id');
@@ -21,8 +28,10 @@ function ScanProcessor() {
     const token = searchParams.get('t');
 
     if (!navigator.geolocation) {
-      setStatus('error');
-      setMessage('Active la géolocalisation dans les réglages de ton téléphone.');
+      queueMicrotask(() => {
+        setStatus('error');
+        setMessage('Active la géolocalisation dans les réglages de ton téléphone.');
+      });
       return;
     }
 
@@ -57,6 +66,7 @@ function ScanProcessor() {
           setStatus('success');
           setMessage(`+${data.points} pts — ${data.checkpointName} validée !`);
           setClue(data.clue);
+          setRevealedCheckpoint(data.revealedCheckpoint || null);
         } catch {
           const queue = JSON.parse(localStorage.getItem('cse_offline_scans') || '[]');
           queue.push(payload);
@@ -87,11 +97,27 @@ function ScanProcessor() {
         <p className="text-slate-300 mb-6">{message}</p>
 
         {clue && (
-          <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 mb-6 text-left">
+          <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 mb-4 text-left">
             <p className="text-xs uppercase tracking-wider text-amber-400 font-semibold mb-1">
               Indice débloqué pour le fût :
             </p>
             <p className="text-amber-100 font-medium">{clue}</p>
+          </div>
+        )}
+
+        {revealedCheckpoint && (
+          <div className="bg-purple-500/15 border border-purple-500/40 rounded-xl p-4 mb-6 text-left space-y-1">
+            <p className="text-xs uppercase tracking-wider text-purple-300 font-semibold">
+              🔓 Nouvelle localisation privée révélée !
+            </p>
+            <p className="text-base font-bold text-white">{revealedCheckpoint.name}</p>
+            <p className="text-xs font-mono text-purple-200">
+              GPS : {revealedCheckpoint.lat.toFixed(6)}, {revealedCheckpoint.lng.toFixed(6)} (+
+              {revealedCheckpoint.points} pts)
+            </p>
+            <p className="text-xs text-slate-300 pt-1">
+              Elle est maintenant visible sur ta carte !
+            </p>
           </div>
         )}
 

@@ -4,7 +4,7 @@ import { useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { supabase } from '@/lib/supabase';
-import { getFinalZoneRadius, type MapCheckpoint } from '@/lib/geo';
+import type { MapCheckpoint, TargetZone } from '@/lib/geo';
 
 const SkiMap = dynamic(() => import('@/components/SkiMap'), { ssr: false });
 
@@ -12,7 +12,7 @@ type Team = {
   id: string;
   name: string;
   score: number;
-  assigned_order?: string[] | null;
+  assigned_order?: Array<string | number> | null;
 };
 
 type ScanRecord = {
@@ -33,20 +33,59 @@ function HomeContent() {
   const [loading, setLoading] = useState(true);
 
   const [validatedScans, setValidatedScans] = useState<ScanRecord[]>([]);
-  const [allCheckpoints, setAllCheckpoints] = useState<MapCheckpoint[]>([]);
+  const [publicCheckpoints, setPublicCheckpoints] = useState<MapCheckpoint[]>([]);
+  const [revealedCheckpoints, setRevealedCheckpoints] = useState<MapCheckpoint[]>([]);
+  const [nextTarget, setNextTarget] = useState<{ lat: number; lng: number; name?: string } | null>(
+    null
+  );
+  const [finalZone, setFinalZone] = useState<TargetZone | null>(null);
   const [sprintFinalActive, setSprintFinalActive] = useState(false);
   const [isFrozen, setIsFrozen] = useState(false);
+
   const [manualCode, setManualCode] = useState('');
   const [manualMsg, setManualMsg] = useState('');
 
-  // Charger l'équipe depuis le localStorage au démarrage
-  useEffect(() => {
-    const savedId = localStorage.getItem('cse_team_id');
-    if (savedId) {
-      fetchTeamData(savedId);
-    } else {
+  const fetchTeamData = async (teamId: string) => {
+    try {
+      const res = await fetch(`/api/team/state?teamId=${encodeURIComponent(teamId)}`);
+      if (!res.ok) {
+        if (res.status === 404) {
+          localStorage.removeItem('cse_team_id');
+          setTeam(null);
+        }
+        return;
+      }
+
+      const data = await res.json();
+      setTeam(data.team as Team);
+      setValidatedScans((data.validatedScans || []) as ScanRecord[]);
+      setPublicCheckpoints((data.publicCheckpoints || []) as MapCheckpoint[]);
+      setRevealedCheckpoints((data.revealedCheckpoints || []) as MapCheckpoint[]);
+      setNextTarget(data.nextTarget || null);
+      setFinalZone(data.finalZone || null);
+      setIsFrozen(Boolean(data.gameState?.is_frozen));
+      setSprintFinalActive(Boolean(data.gameState?.is_final_unlocked));
+    } finally {
       setLoading(false);
     }
+  };
+
+  // Charger l'équipe depuis le localStorage au démarrage
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      await Promise.resolve();
+      if (!active) return;
+      const savedId = localStorage.getItem('cse_team_id');
+      if (savedId) {
+        await fetchTeamData(savedId);
+      } else if (active) {
+        setLoading(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   // Synchronisation automatique des scans hors-ligne dès le retour de la 4G
@@ -80,51 +119,13 @@ function HomeContent() {
     return () => window.removeEventListener('online', syncOffline);
   }, []);
 
-  const fetchTeamData = async (teamId: string) => {
-    setLoading(true);
-    const { data: teamData } = await supabase
-      .from('teams')
-      .select('*')
-      .eq('id', teamId)
-      .single();
-
-    if (teamData) {
-      setTeam(teamData as Team);
-
-      const [{ data: scansData }, { data: checkpointsData }, { data: gameStateData }] =
-        await Promise.all([
-          supabase
-            .from('scans')
-            .select('id, checkpoint_id, scanned_at, checkpoints(id, name, lat, lng, points, is_final, clue_text)')
-            .eq('team_id', teamId)
-            .order('scanned_at', { ascending: false }),
-          supabase
-            .from('checkpoints')
-            .select('id, name, lat, lng, points, is_final'),
-          supabase
-            .from('game_state')
-            .select('sprint_final, is_frozen')
-            .limit(1)
-            .maybeSingle(),
-        ]);
-
-      setValidatedScans((scansData as unknown as ScanRecord[]) || []);
-      setAllCheckpoints((checkpointsData as MapCheckpoint[]) || []);
-      setSprintFinalActive(Boolean(gameStateData?.sprint_final));
-      setIsFrozen(Boolean(gameStateData?.is_frozen));
-    } else {
-      localStorage.removeItem('cse_team_id');
-    }
-    setLoading(false);
-  };
-
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
 
     const { data, error } = await supabase
       .from('teams')
-      .select('*')
+      .select('id')
       .ilike('name', teamName.trim())
       .eq('pin_code', pinCode.trim())
       .single();
@@ -164,7 +165,10 @@ function HomeContent() {
         if (!res.ok) {
           setManualMsg(`❌ ${data.error}`);
         } else {
-          setManualMsg(`✅ +${data.points} pts ! Indice débloqué.`);
+          const unlockedMsg = data.revealedCheckpoint
+            ? ` 🔓 Balise révélée : ${data.revealedCheckpoint.name} !`
+            : '';
+          setManualMsg(`✅ +${data.points} pts ! Indice débloqué.${unlockedMsg}`);
           setManualCode('');
           fetchTeamData(team.id);
         }
@@ -195,7 +199,7 @@ function HomeContent() {
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs uppercase text-slate-400 mb-1">Nom d'équipe</label>
+              <label className="block text-xs uppercase text-slate-400 mb-1">Nom d&apos;équipe</label>
               <input
                 type="text"
                 required
@@ -232,32 +236,9 @@ function HomeContent() {
     );
   }
 
-  // TABLEAU DE BORD JOUEUR
   const validatedCheckpoints = validatedScans
     .map((s) => s.checkpoints)
     .filter((cp): cp is MapCheckpoint & { clue_text?: string | null } => Boolean(cp));
-
-  const validatedIds = new Set(validatedScans.map((s) => s.checkpoint_id));
-  const checkpointMap = new Map(allCheckpoints.map((cp) => [cp.id, cp]));
-
-  const nextCheckpointId = (team.assigned_order || []).find(
-    (cpId) => !validatedIds.has(cpId) && !checkpointMap.get(cpId)?.is_final
-  );
-  const nextCheckpoint = nextCheckpointId ? checkpointMap.get(nextCheckpointId) : undefined;
-  const nextTarget = nextCheckpoint
-    ? { lat: nextCheckpoint.lat, lng: nextCheckpoint.lng, name: nextCheckpoint.name }
-    : null;
-
-  const finalCheckpoint = allCheckpoints.find((cp) => cp.is_final);
-  const regularValidatedCount = validatedCheckpoints.filter((cp) => !cp.is_final).length;
-  const finalZone =
-    sprintFinalActive && finalCheckpoint
-      ? {
-        lat: finalCheckpoint.lat,
-        lng: finalCheckpoint.lng,
-        radius: getFinalZoneRadius(regularValidatedCount),
-      }
-      : null;
 
   return (
     <div className="min-h-screen bg-slate-950 text-white pb-12">
@@ -275,14 +256,15 @@ function HomeContent() {
       <main className="max-w-md mx-auto p-4 space-y-6">
         {isFrozen && (
           <div className="bg-sky-500/15 border border-sky-500/40 rounded-2xl p-3.5 text-sm text-sky-200">
-            ⏸️ <strong>Freeze de midi en cours :</strong> les scans et validations sont temporairement suspendus. Profite de la pause !
+            ⏸️ <strong>Freeze de midi en cours :</strong> les scans et validations sont temporairement
+            suspendus. Profite de la pause !
           </div>
         )}
 
         {sprintFinalActive && (
           <div className="bg-orange-500/15 border border-orange-500/40 rounded-2xl p-3.5 text-sm text-orange-200">
-            🔥 <strong>Sprint Final activé !</strong> Rejoins le cercle orange sur la carte pour trouver le fût
-            {finalZone ? ` (rayon : ${finalZone.radius}m)` : ''}.
+            🔥 <strong>Sprint Final activé !</strong> Rejoins le cercle orange sur la carte pour trouver
+            le fût{finalZone ? ` (rayon : ${finalZone.radius}m)` : ''}.
           </div>
         )}
 
@@ -293,10 +275,61 @@ function HomeContent() {
           </h2>
           <SkiMap
             validatedCheckpoints={validatedCheckpoints}
+            publicCheckpoints={publicCheckpoints}
+            revealedCheckpoints={revealedCheckpoints}
             nextTarget={nextTarget}
             finalZone={finalZone}
           />
         </section>
+
+        {/* Balises privées révélées par un QR/NFC */}
+        {revealedCheckpoints.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="text-xs uppercase tracking-wider text-purple-300 font-semibold">
+              🔓 Localisation(s) privée(s) révélée(s) ({revealedCheckpoints.length})
+            </h2>
+            {revealedCheckpoints.map((cp) => (
+              <div
+                key={cp.id}
+                className="bg-purple-500/15 border border-purple-500/40 rounded-2xl p-4 space-y-1"
+              >
+                <div className="flex justify-between items-center text-sm font-bold text-purple-200">
+                  <span>{cp.name}</span>
+                  <span>+{cp.points} pts</span>
+                </div>
+                <p className="text-xs font-mono text-purple-300">
+                  GPS : {cp.lat.toFixed(6)}, {cp.lng.toFixed(6)}
+                </p>
+                <p className="text-xs text-slate-300">
+                  Rends-toi sur place et scanne la balise pour valider !
+                </p>
+              </div>
+            ))}
+          </section>
+        )}
+
+        {/* Balises publiques visibles */}
+        {publicCheckpoints.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="text-xs uppercase tracking-wider text-emerald-300 font-semibold">
+              🌍 Balise(s) publique(s) de départ ({publicCheckpoints.length})
+            </h2>
+            {publicCheckpoints.map((cp) => (
+              <div
+                key={cp.id}
+                className="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-3.5 flex justify-between items-center"
+              >
+                <div>
+                  <p className="text-sm font-semibold text-emerald-200">{cp.name}</p>
+                  <p className="text-[11px] font-mono text-slate-400">
+                    {cp.lat.toFixed(5)}, {cp.lng.toFixed(5)}
+                  </p>
+                </div>
+                <span className="text-xs font-bold text-emerald-300">+{cp.points} pts</span>
+              </div>
+            ))}
+          </section>
+        )}
 
         {/* Code de secours manuel */}
         <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4">
@@ -329,7 +362,8 @@ function HomeContent() {
           </h2>
           {validatedScans.length === 0 ? (
             <div className="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-5 text-center text-sm text-slate-400">
-              Scanne ta première balise NFC ou QR code sur les pistes pour débloquer un indice vers le fût !
+              Scanne ta première balise NFC ou QR code sur les pistes pour débloquer un indice vers
+              le fût !
             </div>
           ) : (
             validatedScans.map((scan) => (
@@ -349,13 +383,14 @@ function HomeContent() {
 
         <div className="pt-4 text-center">
           <button
+            type="button"
             onClick={() => {
               localStorage.removeItem('cse_team_id');
               setTeam(null);
             }}
             className="text-xs text-slate-500 underline"
           >
-            Changer d'équipe
+            Changer d&apos;équipe
           </button>
         </div>
       </main>

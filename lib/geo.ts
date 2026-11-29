@@ -28,6 +28,7 @@ export type MapCheckpoint = {
   lng: number;
   points: number;
   is_final?: boolean;
+  is_public?: boolean;
 };
 
 export type TargetZone = {
