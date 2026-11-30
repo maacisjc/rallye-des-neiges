@@ -38,7 +38,7 @@ ALTER TABLE public.teams
   ADD COLUMN IF NOT EXISTS current_step integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS beacon_order uuid[] NOT NULL DEFAULT '{}';
 
--- Si l'ancienne colonne pin_code existe avec NOT NULL, la rendre optionnelle
+-- Si les anciennes colonnes pin_code / assigned_order existent avec NOT NULL, les rendre optionnelles
 DO $$
 BEGIN
   IF EXISTS (
@@ -46,6 +46,12 @@ BEGIN
     WHERE table_schema = 'public' AND table_name = 'teams' AND column_name = 'pin_code'
   ) THEN
     ALTER TABLE public.teams ALTER COLUMN pin_code DROP NOT NULL;
+  END IF;
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'teams' AND column_name = 'assigned_order'
+  ) THEN
+    ALTER TABLE public.teams ALTER COLUMN assigned_order DROP NOT NULL;
   END IF;
 END $$;
 

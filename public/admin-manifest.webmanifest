@@ -1,0 +1,18 @@
+{
+  "name": "Admin — Rallye des Neiges",
+  "short_name": "Admin Rallye",
+  "description": "Espace organisateur du Rallye des Neiges",
+  "start_url": "/admin",
+  "scope": "/admin",
+  "display": "standalone",
+  "background_color": "#020617",
+  "theme_color": "#0f172a",
+  "icons": [
+    {
+      "src": "/icon-admin.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
