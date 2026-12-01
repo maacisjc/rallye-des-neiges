@@ -30,8 +30,9 @@ export default function AdminPage() {
   const [creatingClue, setCreatingClue] = useState(false);
   const [clueEdits, setClueEdits] = useState<Record<string, string>>({});
 
-  // Bloc 3 : Génération des parcours
+  // Bloc 3 : Génération des parcours & validation manuelle
   const [generatingRoutes, setGeneratingRoutes] = useState(false);
+  const [advancingTeamId, setAdvancingTeamId] = useState<string | null>(null);
 
   const fetchAdminData = useCallback(async () => {
     try {
@@ -314,6 +315,46 @@ export default function AdminPage() {
       await fetchAdminData();
     } finally {
       setGeneratingRoutes(false);
+    }
+  };
+
+  const handleForceAdvanceStep = async (team: AdminTeam, activeBeaconName?: string) => {
+    const total = Array.isArray(team.beacon_order) ? team.beacon_order.length : 0;
+    const nextStep = team.current_step + 1;
+    const targetLabel = activeBeaconName ? ` (${activeBeaconName})` : '';
+
+    if (
+      !window.confirm(
+        `Valider manuellement l'étape ${nextStep}/${total}${targetLabel} pour l'équipe "${team.name}" ?`
+      )
+    ) {
+      return;
+    }
+
+    setAdvancingTeamId(team.id);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'force_advance_step',
+          teamId: team.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error || 'Impossible de valider cette étape.'}`);
+        return;
+      }
+      setStatusMsg(
+        `⏭️ Étape ${data.stepNumber}/${data.totalSteps} (${data.beaconName}) validée pour "${team.name}" !`
+      );
+      await fetchAdminData();
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors de la validation manuelle.');
+    } finally {
+      setAdvancingTeamId(null);
     }
   };
 
@@ -678,23 +719,50 @@ export default function AdminPage() {
               teams.map((t) => {
                 const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
                 const isDone = total > 0 && t.current_step >= total;
+                const activeBeaconId =
+                  total > 0 && !isDone ? t.beacon_order[t.current_step] : null;
+                const activeBeaconName = activeBeaconId
+                  ? beacons.find((b) => b.id === activeBeaconId)?.name
+                  : undefined;
+
                 return (
                   <div
                     key={t.id}
-                    className="px-4 py-3 flex items-center justify-between gap-2 text-sm"
+                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-sm"
                   >
-                    <span className="font-semibold text-white">{t.name}</span>
-                    <span
-                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
-                        total === 0
-                          ? 'bg-slate-900 border-slate-700 text-slate-400'
-                          : isDone
-                            ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                            : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
-                      }`}
-                    >
-                      {total === 0 ? 'Parcours non généré' : `${t.current_step} / ${total} balises`}
-                    </span>
+                    <div>
+                      <span className="font-semibold text-white">{t.name}</span>
+                      {activeBeaconName && (
+                        <p className="text-xs text-slate-400">
+                          Cible actuelle : <span className="text-orange-300">{activeBeaconName}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
+                          total === 0
+                            ? 'bg-slate-900 border-slate-700 text-slate-400'
+                            : isDone
+                              ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                              : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                        }`}
+                      >
+                        {total === 0 ? 'Parcours non généré' : `${t.current_step} / ${total} balises`}
+                      </span>
+
+                      {total > 0 && t.current_step < total && (
+                        <button
+                          type="button"
+                          disabled={advancingTeamId === t.id}
+                          onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
+                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition"
+                        >
+                          {advancingTeamId === t.id ? 'Validation...' : "⏭️ Valider l'étape"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                 );
               })

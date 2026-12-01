@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, Suspense } from 'react';
+import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import { formatDistance, getDistanceMeters } from '@/lib/distance';
@@ -30,6 +30,10 @@ function HomeContent() {
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
+  const lastStateJsonRef = useRef<string | null>(null);
+  const lastTeamStepRef = useRef<{ id: string; step: number } | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   // Accès Admin discret
   const [showAdminForm, setShowAdminForm] = useState(false);
   const [adminPassword, setAdminPassword] = useState('');
@@ -40,23 +44,61 @@ function HomeContent() {
     setUserPos(pos);
   }, []);
 
-  const loadTeamState = useCallback(async (showSpinner = false) => {
-    if (showSpinner) setRefreshing(true);
-    try {
-      const res = await fetch('/api/team/state', { cache: 'no-store' });
-      if (!res.ok) {
-        if (res.status === 401 || res.status === 404) {
-          setTeamState(null);
-        }
-        return;
-      }
-      const data = (await res.json()) as TeamStateResponse;
-      setTeamState(data);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+  const showTemporaryNotice = useCallback((msg: string) => {
+    setSyncMsg(msg);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => {
+      setSyncMsg((current) => (current === msg ? null : current));
+    }, 6000);
   }, []);
+
+  const loadTeamState = useCallback(
+    async (options?: { showSpinner?: boolean; notifyOnAdvance?: boolean }) => {
+      const showSpinner = options?.showSpinner ?? false;
+      const notifyOnAdvance = options?.notifyOnAdvance ?? false;
+      if (showSpinner) setRefreshing(true);
+
+      try {
+        const res = await fetch('/api/team/state', { cache: 'no-store' });
+        if (!res.ok) {
+          if (res.status === 401 || res.status === 404) {
+            lastStateJsonRef.current = null;
+            lastTeamStepRef.current = null;
+            setTeamState(null);
+          }
+          return;
+        }
+
+        const data = (await res.json()) as TeamStateResponse;
+        const nextJson = JSON.stringify(data);
+        if (nextJson === lastStateJsonRef.current) {
+          return;
+        }
+
+        const prev = lastTeamStepRef.current;
+        if (
+          notifyOnAdvance &&
+          prev &&
+          prev.id === data.team.id &&
+          data.team.current_step > prev.step
+        ) {
+          showTemporaryNotice(
+            `🎉 Étape ${data.team.current_step} validée par un coéquipier !`
+          );
+        }
+
+        lastStateJsonRef.current = nextJson;
+        lastTeamStepRef.current = { id: data.team.id, step: data.team.current_step };
+        setTeamState(data);
+      } catch {
+        // Ignore transient network errors during background polling
+      } finally {
+        setLoading(false);
+        if (showSpinner) setRefreshing(false);
+      }
+    },
+    [showTemporaryNotice]
+  );
 
   const syncOfflineScans = useCallback(async () => {
     const raw = localStorage.getItem('rallye_offline_scans');
@@ -120,8 +162,8 @@ function HomeContent() {
       void syncOfflineScans();
     };
     const onFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void loadTeamState();
+      if (!document.hidden) {
+        void loadTeamState({ notifyOnAdvance: Boolean(lastTeamStepRef.current) });
       }
     };
 
@@ -136,6 +178,31 @@ function HomeContent() {
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
   }, [loadTeamState, syncOfflineScans]);
+
+  // Synchronisation automatique silencieuse toutes les 15s tant que le parcours est en cours
+  const activeTeamId = teamState?.team.id ?? null;
+  const activeTotalSteps = teamState?.team.total_steps ?? 0;
+  const activeIsCompleted = teamState?.isCompleted ?? false;
+
+  useEffect(() => {
+    if (!activeTeamId || activeTotalSteps === 0 || activeIsCompleted) {
+      return;
+    }
+
+    const intervalId = setInterval(() => {
+      if (!document.hidden) {
+        void loadTeamState({ notifyOnAdvance: true });
+      }
+    }, 15_000);
+
+    return () => clearInterval(intervalId);
+  }, [activeTeamId, activeTotalSteps, activeIsCompleted, loadTeamState]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const handleTeamAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -176,6 +243,9 @@ function HomeContent() {
 
   const handleLogout = async () => {
     await fetch('/api/team/auth', { method: 'DELETE' });
+    lastStateJsonRef.current = null;
+    lastTeamStepRef.current = null;
+    setSyncMsg(null);
     setTeamState(null);
     setTeamName('');
     setPassword('');
@@ -484,7 +554,7 @@ function HomeContent() {
           <button
             type="button"
             disabled={refreshing}
-            onClick={() => void loadTeamState(true)}
+            onClick={() => void loadTeamState({ showSpinner: true, notifyOnAdvance: true })}
             className="w-full min-h-[56px] bg-white hover:bg-slate-100 active:scale-[0.98] disabled:opacity-60 border-2 border-slate-900 rounded-2xl text-base font-extrabold text-slate-950 shadow-sm transition"
           >
             {refreshing ? '⏳ Actualisation...' : '🔄 Actualiser la carte & les indices'}

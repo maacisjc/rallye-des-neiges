@@ -62,12 +62,16 @@ CREATE TABLE IF NOT EXISTS public.scans (
   team_id uuid NOT NULL REFERENCES public.teams(id) ON DELETE CASCADE,
   beacon_id uuid REFERENCES public.beacons(id) ON DELETE CASCADE,
   step_number integer,
+  validated_by_admin boolean NOT NULL DEFAULT false,
+  admin_note text NULL,
   scanned_at timestamptz NOT NULL DEFAULT now()
 );
 
 ALTER TABLE public.scans
   ADD COLUMN IF NOT EXISTS beacon_id uuid REFERENCES public.beacons(id) ON DELETE CASCADE,
-  ADD COLUMN IF NOT EXISTS step_number integer;
+  ADD COLUMN IF NOT EXISTS step_number integer,
+  ADD COLUMN IF NOT EXISTS validated_by_admin boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS admin_note text NULL;
 
 DO $$
 BEGIN
@@ -327,6 +331,90 @@ BEGIN
 END;
 $$;
 
+-- 5e. Validation manuelle de secours par l'admin (balise enneigée / arrachée)
+CREATE OR REPLACE FUNCTION public.force_advance_step(
+  p_team_id uuid,
+  p_admin_note text DEFAULT 'Validation manuelle admin'
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_team RECORD;
+  v_order_len integer;
+  v_expected_id uuid;
+  v_next_step integer;
+  v_beacon_name text;
+  v_clue text;
+BEGIN
+  SELECT id, name, current_step, beacon_order
+  INTO v_team
+  FROM public.teams
+  WHERE id = p_team_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 404, 'error', 'Équipe introuvable.');
+  END IF;
+
+  v_order_len := COALESCE(array_length(v_team.beacon_order, 1), 0);
+  IF v_order_len = 0 THEN
+    RETURN jsonb_build_object('status', 400, 'error', 'Aucun parcours attribué à cette équipe.');
+  END IF;
+
+  IF v_team.current_step >= v_order_len THEN
+    RETURN jsonb_build_object('status', 409, 'error', 'Parcours déjà terminé pour cette équipe.');
+  END IF;
+
+  v_expected_id := v_team.beacon_order[v_team.current_step + 1];
+  v_next_step := v_team.current_step + 1;
+
+  SELECT name INTO v_beacon_name
+  FROM public.beacons
+  WHERE id = v_expected_id;
+
+  UPDATE public.teams
+  SET current_step = v_next_step
+  WHERE id = v_team.id;
+
+  INSERT INTO public.scans (
+    team_id,
+    beacon_id,
+    step_number,
+    scanned_at,
+    validated_by_admin,
+    admin_note
+  )
+  VALUES (
+    v_team.id,
+    v_expected_id,
+    v_next_step,
+    now(),
+    true,
+    COALESCE(NULLIF(trim(p_admin_note), ''), 'Validation manuelle admin')
+  )
+  ON CONFLICT DO NOTHING;
+
+  SELECT content INTO v_clue
+  FROM public.clues
+  WHERE step_number = v_next_step;
+
+  RETURN jsonb_build_object(
+    'status', 200,
+    'success', true,
+    'teamId', v_team.id,
+    'teamName', v_team.name,
+    'stepNumber', v_next_step,
+    'totalSteps', v_order_len,
+    'beaconName', COALESCE(v_beacon_name, 'Balise'),
+    'clue', v_clue,
+    'isCompleted', v_next_step >= v_order_len
+  );
+END;
+$$;
+
 -- 6. Sécurité RLS stricte : bloquer totalement anon/authenticated, autoriser uniquement service_role
 REVOKE ALL ON SCHEMA public FROM anon, authenticated;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
@@ -340,6 +428,7 @@ GRANT EXECUTE ON FUNCTION public.validate_beacon_scan(uuid, uuid, timestamptz) T
 GRANT EXECUTE ON FUNCTION public.swap_clue_steps(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.assign_team_routes(jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.get_team_dashboard_state(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.force_advance_step(uuid, text) TO service_role;
 
 ALTER TABLE public.beacons ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clues ENABLE ROW LEVEL SECURITY;

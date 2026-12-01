@@ -8,6 +8,9 @@ import {
   safeEqualStrings,
 } from '@/lib/server-supabase';
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
   for (let i = arr.length - 1; i > 0; i--) {
@@ -207,6 +210,143 @@ export async function POST(req: Request) {
         success: true,
         teamsCount: teamIds.length,
         beaconsCount: beaconIds.length,
+      });
+    }
+
+    if (body.action === 'force_advance_step') {
+      const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+      const note =
+        typeof body.note === 'string' && body.note.trim()
+          ? body.note.trim()
+          : 'Validation manuelle admin';
+
+      if (!teamId || !UUID_REGEX.test(teamId)) {
+        return NextResponse.json({ error: "ID d'équipe invalide." }, { status: 400 });
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('force_advance_step', {
+        p_team_id: teamId,
+        p_admin_note: note,
+      });
+
+      if (!rpcErr && rpcData) {
+        const result = rpcData as {
+          status?: number;
+          error?: string;
+          teamId?: string;
+          teamName?: string;
+          stepNumber?: number;
+          totalSteps?: number;
+          beaconName?: string;
+          clue?: string | null;
+          isCompleted?: boolean;
+        };
+        if (result.status && result.status !== 200) {
+          return NextResponse.json(
+            { error: result.error || 'Validation manuelle refusée.' },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          teamId: result.teamId,
+          teamName: result.teamName,
+          stepNumber: result.stepNumber,
+          totalSteps: result.totalSteps,
+          beaconName: result.beaconName,
+          clue: result.clue ?? null,
+          isCompleted: Boolean(result.isCompleted),
+        });
+      }
+
+      // Fallback si la RPC force_advance_step n'est pas encore déployée
+      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+        throw rpcErr;
+      }
+
+      const { data: team, error: teamErr } = await supabase
+        .from('teams')
+        .select('id, name, current_step, beacon_order')
+        .eq('id', teamId)
+        .maybeSingle();
+
+      if (teamErr) throw teamErr;
+      if (!team) {
+        return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+      }
+
+      const beaconOrder = Array.isArray(team.beacon_order)
+        ? (team.beacon_order as string[])
+        : [];
+      const currentStep = Number(team.current_step || 0);
+
+      if (beaconOrder.length === 0) {
+        return NextResponse.json(
+          { error: 'Aucun parcours attribué à cette équipe.' },
+          { status: 400 }
+        );
+      }
+
+      if (currentStep >= beaconOrder.length) {
+        return NextResponse.json(
+          { error: 'Parcours déjà terminé pour cette équipe.' },
+          { status: 409 }
+        );
+      }
+
+      const expectedBeaconId = beaconOrder[currentStep];
+      const nextStep = currentStep + 1;
+
+      const { data: updatedTeam, error: updErr } = await supabase
+        .from('teams')
+        .update({ current_step: nextStep })
+        .eq('id', team.id)
+        .eq('current_step', currentStep)
+        .select('id')
+        .maybeSingle();
+
+      if (updErr) throw updErr;
+      if (!updatedTeam) {
+        return NextResponse.json(
+          { error: 'Conflit concurrent détecté, réessaie.' },
+          { status: 409 }
+        );
+      }
+
+      const { error: scanErr } = await supabase.from('scans').insert({
+        team_id: team.id,
+        beacon_id: expectedBeaconId,
+        step_number: nextStep,
+        scanned_at: new Date().toISOString(),
+        validated_by_admin: true,
+        admin_note: note,
+      });
+
+      if (scanErr && (scanErr.code === '42703' || scanErr.code === 'PGRST204')) {
+        await supabase.from('scans').insert({
+          team_id: team.id,
+          beacon_id: expectedBeaconId,
+          step_number: nextStep,
+          scanned_at: new Date().toISOString(),
+        });
+      } else if (scanErr && scanErr.code !== '23505') {
+        throw scanErr;
+      }
+
+      const [{ data: beaconRow }, { data: clueRow }] = await Promise.all([
+        supabase.from('beacons').select('name').eq('id', expectedBeaconId).maybeSingle(),
+        supabase.from('clues').select('content').eq('step_number', nextStep).maybeSingle(),
+      ]);
+
+      return NextResponse.json({
+        success: true,
+        teamId: team.id,
+        teamName: team.name,
+        stepNumber: nextStep,
+        totalSteps: beaconOrder.length,
+        beaconName: beaconRow?.name || 'Balise',
+        clue: clueRow?.content ?? null,
+        isCompleted: nextStep >= beaconOrder.length,
       });
     }
 
