@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
-import { getServiceSupabase, readCookieValue } from '@/lib/server-supabase';
+import {
+  TEAM_COOKIE_NAME,
+  getAuthenticatedTeamId,
+  getServiceSupabase,
+} from '@/lib/server-supabase';
 import type { PublicBeacon, UnlockedClue, ValidatedBeacon } from '@/lib/types';
 
 export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const teamId = searchParams.get('teamId') || readCookieValue(req, 'rallye_team_id');
+  // Sécurité anti-IDOR : on lit UNIQUEMENT le cookie HttpOnly signé HMAC, jamais un query param client
+  const teamId = getAuthenticatedTeamId(req);
 
   if (!teamId) {
     return NextResponse.json({ error: 'Aucune équipe connectée.' }, { status: 401 });
@@ -13,26 +17,30 @@ export async function GET(req: Request) {
   try {
     const supabase = getServiceSupabase();
 
-    const [{ data: team, error: teamErr }, { data: beaconsData, error: bErr }, { data: cluesData, error: cErr }, { data: scansData, error: sErr }] =
-      await Promise.all([
-        supabase
-          .from('teams')
-          .select('id, name, current_step, beacon_order')
-          .eq('id', teamId)
-          .maybeSingle(),
-        supabase.from('beacons').select('id, name, latitude, longitude'),
-        supabase.from('clues').select('step_number, content').order('step_number', { ascending: true }),
-        supabase
-          .from('scans')
-          .select('beacon_id, step_number, scanned_at')
-          .eq('team_id', teamId)
-          .order('step_number', { ascending: true }),
-      ]);
+    const [
+      { data: team, error: teamErr },
+      { data: beaconsData, error: bErr },
+      { data: cluesData, error: cErr },
+      { data: scansData, error: sErr },
+    ] = await Promise.all([
+      supabase
+        .from('teams')
+        .select('id, name, current_step, beacon_order')
+        .eq('id', teamId)
+        .maybeSingle(),
+      supabase.from('beacons').select('id, name, latitude, longitude'),
+      supabase.from('clues').select('step_number, content').order('step_number', { ascending: true }),
+      supabase
+        .from('scans')
+        .select('beacon_id, step_number, scanned_at')
+        .eq('team_id', teamId)
+        .order('step_number', { ascending: true }),
+    ]);
 
     if (teamErr) throw teamErr;
     if (!team) {
       const res = NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
-      res.cookies.delete('rallye_team_id');
+      res.cookies.delete(TEAM_COOKIE_NAME);
       return res;
     }
     if (bErr) throw bErr;
@@ -47,7 +55,7 @@ export async function GET(req: Request) {
     const currentStep = Math.min(Math.max(Number(team.current_step || 0), 0), totalSteps);
     const isCompleted = totalSteps > 0 && currentStep >= totalSteps;
 
-    // Seule la balise correspondant à l'étape courante (current_step) est visible comme cible
+    // Seule la balise correspondant à l'étape courante (current_step) est exposée
     let activeBeacon: PublicBeacon | null = null;
     if (currentStep < totalSteps) {
       const activeId = beaconOrder[currentStep];

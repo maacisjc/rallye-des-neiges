@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, Suspense } from 'react';
+import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import type { PublicBeacon } from '@/lib/types';
 
@@ -13,72 +13,113 @@ type ScanSuccessData = {
   isCompleted: boolean;
 };
 
+type OfflineScanItem = {
+  token: string;
+  scannedAt: string;
+};
+
+function saveOfflineScan(token: string) {
+  try {
+    const raw = localStorage.getItem('rallye_offline_scans');
+    const queue: OfflineScanItem[] = raw ? JSON.parse(raw) : [];
+    if (!queue.some((item) => item.token === token)) {
+      queue.push({ token, scannedAt: new Date().toISOString() });
+      localStorage.setItem('rallye_offline_scans', JSON.stringify(queue));
+    }
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function removeOfflineScan(token: string) {
+  try {
+    const raw = localStorage.getItem('rallye_offline_scans');
+    if (!raw) return;
+    const queue: OfflineScanItem[] = JSON.parse(raw);
+    const filtered = queue.filter((item) => item.token !== token);
+    localStorage.setItem('rallye_offline_scans', JSON.stringify(filtered));
+  } catch {
+    // Ignore
+  }
+}
+
 function ScanProcessor() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const token = searchParams.get('token') || '';
+  const submittedTokenRef = useRef<string | null>(null);
 
-  const [status, setStatus] = useState<'validating' | 'auth_required' | 'success' | 'error'>(
-    'validating'
-  );
+  const [status, setStatus] = useState<
+    'validating' | 'auth_required' | 'success' | 'error' | 'offline'
+  >('validating');
   const [message, setMessage] = useState('Vérification de la balise en cours...');
   const [result, setResult] = useState<ScanSuccessData | null>(null);
 
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      await Promise.resolve();
-      if (!active) return;
+  const submitScan = useCallback(async () => {
+    if (!token) {
+      setStatus('error');
+      setMessage('Lien de balise invalide (token manquant).');
+      return;
+    }
 
-      if (!token) {
-        setStatus('error');
-        setMessage('Lien de balise invalide (token manquant).');
+    setStatus('validating');
+    setMessage('Vérification de la balise en cours...');
+
+    try {
+      const res = await fetch('/api/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      });
+
+      const data = await res.json();
+
+      if (res.status === 401 && data.requireAuth) {
+        setStatus('auth_required');
+        setMessage(
+          data.error || "Tu dois d'abord te connecter à ton équipe pour valider cette balise."
+        );
         return;
       }
 
-      const savedTeamId = localStorage.getItem('rallye_team_id');
-
-      try {
-        const res = await fetch('/api/scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            teamId: savedTeamId || undefined,
-            token,
-          }),
-        });
-
-        const data = await res.json();
-        if (!active) return;
-
-        if (res.status === 401 && data.requireAuth) {
-          setStatus('auth_required');
-          setMessage(
-            data.error || "Tu dois d'abord te connecter à ton équipe pour valider cette balise."
-          );
-          return;
-        }
-
-        if (!res.ok) {
-          setStatus('error');
-          setMessage(data.error || 'Validation refusée.');
-          return;
-        }
-
-        setStatus('success');
-        setMessage(`Étape ${data.stepNumber} / ${data.totalSteps} validée — ${data.beaconName}`);
-        setResult(data as ScanSuccessData);
-      } catch {
-        if (!active) return;
+      if (!res.ok) {
+        removeOfflineScan(token);
         setStatus('error');
-        setMessage('Erreur réseau lors de la validation. Vérifie ta connexion et réessaie.');
+        setMessage(data.error || 'Validation refusée.');
+        return;
       }
-    })();
 
-    return () => {
-      active = false;
-    };
+      removeOfflineScan(token);
+      setStatus('success');
+      setMessage(`Étape ${data.stepNumber} / ${data.totalSteps} validée — ${data.beaconName}`);
+      setResult(data as ScanSuccessData);
+    } catch {
+      saveOfflineScan(token);
+      setStatus('offline');
+      setMessage(
+        'Pas de réseau 4G ! Le scan a été sauvegardé hors-ligne et sera validé automatiquement dès que le réseau revient.'
+      );
+    }
   }, [token]);
+
+  useEffect(() => {
+    if (submittedTokenRef.current === token) return;
+    submittedTokenRef.current = token;
+
+    queueMicrotask(() => {
+      void submitScan();
+    });
+  }, [token, submitScan]);
+
+  useEffect(() => {
+    const onOnline = () => {
+      if (status === 'offline') {
+        void submitScan();
+      }
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [status, submitScan]);
 
   const handleGoToLogin = () => {
     const returnUrl = `/scan?token=${encodeURIComponent(token)}`;
@@ -92,6 +133,7 @@ function ScanProcessor() {
           {status === 'validating' && '⏳ Validation de la balise...'}
           {status === 'auth_required' && '🔐 Connexion équipe requise'}
           {status === 'success' && '🎉 Balise Validée !'}
+          {status === 'offline' && '📶 Hors-Ligne (Sauvegardé)'}
           {status === 'error' && '❌ Scan refusé'}
         </h1>
 
@@ -141,6 +183,16 @@ function ScanProcessor() {
               )
             )}
           </div>
+        )}
+
+        {status === 'offline' && (
+          <button
+            type="button"
+            onClick={() => void submitScan()}
+            className="w-full py-2.5 bg-amber-600 hover:bg-amber-500 rounded-xl font-semibold text-sm transition"
+          >
+            🔄 Réessayer maintenant
+          </button>
         )}
 
         {status === 'auth_required' ? (

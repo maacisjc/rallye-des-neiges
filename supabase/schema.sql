@@ -1,5 +1,5 @@
 -- ============================================================================
--- Rallye des Neiges — Schéma Supabase (Parcours unique par équipe & Indices)
+-- Rallye des Neiges — Schéma Supabase Sécurisé (RLS strict + RPC atomiques)
 -- Exécuter dans Supabase -> SQL Editor
 -- ============================================================================
 
@@ -23,7 +23,7 @@ CREATE TABLE IF NOT EXISTS public.clues (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- 3. Table des équipes (création / mise à jour compatible avec schéma existant)
+-- 3. Table des équipes
 CREATE TABLE IF NOT EXISTS public.teams (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   name text UNIQUE NOT NULL,
@@ -38,7 +38,6 @@ ALTER TABLE public.teams
   ADD COLUMN IF NOT EXISTS current_step integer NOT NULL DEFAULT 0,
   ADD COLUMN IF NOT EXISTS beacon_order uuid[] NOT NULL DEFAULT '{}';
 
--- Si les anciennes colonnes pin_code / assigned_order existent avec NOT NULL, les rendre optionnelles
 DO $$
 BEGIN
   IF EXISTS (
@@ -55,7 +54,6 @@ BEGIN
   END IF;
 END $$;
 
--- Contrainte d'unicité sur le nom d'équipe (insensible à la casse)
 CREATE UNIQUE INDEX IF NOT EXISTS teams_name_lower_idx ON public.teams (LOWER(name));
 
 -- 4. Table des scans validés
@@ -71,7 +69,6 @@ ALTER TABLE public.scans
   ADD COLUMN IF NOT EXISTS beacon_id uuid REFERENCES public.beacons(id) ON DELETE CASCADE,
   ADD COLUMN IF NOT EXISTS step_number integer;
 
--- Si l'ancienne colonne checkpoint_id existe avec NOT NULL, la rendre optionnelle
 DO $$
 BEGIN
   IF EXISTS (
@@ -90,18 +87,174 @@ CREATE UNIQUE INDEX IF NOT EXISTS scans_team_beacon_uidx
   ON public.scans (team_id, beacon_id)
   WHERE beacon_id IS NOT NULL;
 
--- 5. Sécurité : tout passe par les routes API Next.js (service_role).
---    Aucun accès direct en lecture/écriture depuis le navigateur (anon).
+-- 5. Fonctions RPC transactionnelles (exécutables uniquement par service_role)
+
+-- 5a. Validation atomique d'un scan (verrouillage ligne équipe + update + insert scan + indice + balise suivante)
+CREATE OR REPLACE FUNCTION public.validate_beacon_scan(
+  p_team_id uuid,
+  p_token uuid,
+  p_scanned_at timestamptz DEFAULT now()
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_team RECORD;
+  v_beacon RECORD;
+  v_order_len integer;
+  v_expected_id uuid;
+  v_next_step integer;
+  v_clue text;
+  v_next_beacon jsonb := NULL;
+BEGIN
+  SELECT id, name, current_step, beacon_order
+  INTO v_team
+  FROM public.teams
+  WHERE id = p_team_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 401, 'requireAuth', true, 'error', 'Équipe introuvable. Reconnecte-toi à ton équipe.');
+  END IF;
+
+  SELECT id, name, latitude, longitude
+  INTO v_beacon
+  FROM public.beacons
+  WHERE token = p_token;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 404, 'error', 'Balise inconnue ou puce NFC non reconnue.');
+  END IF;
+
+  v_order_len := COALESCE(array_length(v_team.beacon_order, 1), 0);
+  IF v_order_len = 0 THEN
+    RETURN jsonb_build_object('status', 400, 'error', 'Aucun parcours n''a encore été généré pour ton équipe.');
+  END IF;
+
+  IF v_team.current_step >= v_order_len THEN
+    RETURN jsonb_build_object('status', 409, 'error', 'Parcours déjà terminé ! Toutes vos balises ont été validées.');
+  END IF;
+
+  -- Tableaux PostgreSQL indexés à partir de 1
+  v_expected_id := v_team.beacon_order[v_team.current_step + 1];
+
+  IF v_beacon.id <> v_expected_id THEN
+    IF v_team.current_step > 0 AND v_beacon.id = ANY(v_team.beacon_order[1:v_team.current_step]) THEN
+      RETURN jsonb_build_object('status', 409, 'error', 'Balise déjà validée ! Cherche ta prochaine balise sur la carte.');
+    END IF;
+    RETURN jsonb_build_object('status', 403, 'error', 'Mauvaise balise ! Cette balise ne correspond pas à votre objectif actuel.');
+  END IF;
+
+  v_next_step := v_team.current_step + 1;
+
+  UPDATE public.teams
+  SET current_step = v_next_step
+  WHERE id = v_team.id;
+
+  INSERT INTO public.scans (team_id, beacon_id, step_number, scanned_at)
+  VALUES (v_team.id, v_beacon.id, v_next_step, COALESCE(p_scanned_at, now()))
+  ON CONFLICT DO NOTHING;
+
+  SELECT content INTO v_clue
+  FROM public.clues
+  WHERE step_number = v_next_step;
+
+  IF v_next_step < v_order_len THEN
+    SELECT jsonb_build_object(
+      'id', b.id,
+      'name', b.name,
+      'latitude', b.latitude,
+      'longitude', b.longitude
+    )
+    INTO v_next_beacon
+    FROM public.beacons b
+    WHERE b.id = v_team.beacon_order[v_next_step + 1];
+  END IF;
+
+  RETURN jsonb_build_object(
+    'status', 200,
+    'success', true,
+    'stepNumber', v_next_step,
+    'totalSteps', v_order_len,
+    'beaconName', v_beacon.name,
+    'clue', v_clue,
+    'nextBeacon', v_next_beacon,
+    'isCompleted', v_next_step >= v_order_len
+  );
+END;
+$$;
+
+-- 5b. Échange atomique de deux indices
+CREATE OR REPLACE FUNCTION public.swap_clue_steps(p_clue_a uuid, p_clue_b uuid)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_step_a integer;
+  v_step_b integer;
+BEGIN
+  SELECT step_number INTO v_step_a FROM public.clues WHERE id = p_clue_a FOR UPDATE;
+  SELECT step_number INTO v_step_b FROM public.clues WHERE id = p_clue_b FOR UPDATE;
+  IF v_step_a IS NULL OR v_step_b IS NULL THEN
+    RAISE EXCEPTION 'Indice introuvable';
+  END IF;
+
+  UPDATE public.clues SET step_number = 999999 WHERE id = p_clue_a;
+  UPDATE public.clues SET step_number = v_step_a WHERE id = p_clue_b;
+  UPDATE public.clues SET step_number = v_step_b WHERE id = p_clue_a;
+END;
+$$;
+
+-- 5c. Attribution transactionnelle des parcours uniques à toutes les équipes
+CREATE OR REPLACE FUNCTION public.assign_team_routes(p_routes jsonb)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_item jsonb;
+  v_team_id uuid;
+  v_order uuid[];
+BEGIN
+  DELETE FROM public.scans;
+
+  FOR v_item IN SELECT * FROM jsonb_array_elements(p_routes)
+  LOOP
+    v_team_id := (v_item->>'teamId')::uuid;
+    SELECT ARRAY(SELECT jsonb_array_elements_text(v_item->'beaconOrder')::uuid)
+    INTO v_order;
+
+    UPDATE public.teams
+    SET beacon_order = v_order,
+        current_step = 0
+    WHERE id = v_team_id;
+  END LOOP;
+END;
+$$;
+
+-- 6. Sécurité RLS stricte : bloquer totalement anon/authenticated, autoriser uniquement service_role
+REVOKE ALL ON SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL SEQUENCES IN SCHEMA public FROM anon, authenticated;
+REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
+
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT EXECUTE ON FUNCTION public.validate_beacon_scan(uuid, uuid, timestamptz) TO service_role;
+GRANT EXECUTE ON FUNCTION public.swap_clue_steps(uuid, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.assign_team_routes(jsonb) TO service_role;
 
 ALTER TABLE public.beacons ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clues ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.teams ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.scans ENABLE ROW LEVEL SECURITY;
 
--- Nettoyer d'éventuelles anciennes policies permissives pour anon
 DROP POLICY IF EXISTS "Public read teams" ON public.teams;
 DROP POLICY IF EXISTS "Public read checkpoints" ON public.checkpoints;
 DROP POLICY IF EXISTS "Public read scans" ON public.scans;

@@ -1,5 +1,12 @@
 import { NextResponse } from 'next/server';
-import { getServiceSupabase, isAdminAuthorized } from '@/lib/server-supabase';
+import {
+  ADMIN_COOKIE_NAME,
+  createAdminSessionToken,
+  getAdminPassword,
+  getServiceSupabase,
+  isAdminAuthorized,
+  safeEqualStrings,
+} from '@/lib/server-supabase';
 
 function shuffleArray<T>(items: T[]): T[] {
   const arr = [...items];
@@ -56,17 +63,37 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  if (!isAdminAuthorized(req)) {
-    return NextResponse.json({ error: 'Mot de passe admin invalide.' }, { status: 401 });
-  }
-
   try {
     const body = await req.json();
-    const supabase = getServiceSupabase();
 
-    if (body.action === 'verify_auth') {
-      return NextResponse.json({ ok: true });
+    // Connexion Admin : vérifie le mot de passe côté serveur et pose un cookie HttpOnly signé
+    if (body.action === 'login') {
+      const password = typeof body.password === 'string' ? body.password : '';
+      if (!password || !safeEqualStrings(password, getAdminPassword())) {
+        return NextResponse.json({ error: 'Mot de passe admin incorrect.' }, { status: 401 });
+      }
+      const res = NextResponse.json({ ok: true });
+      res.cookies.set(ADMIN_COOKIE_NAME, createAdminSessionToken(), {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: process.env.NODE_ENV === 'production',
+        path: '/',
+        maxAge: 60 * 60 * 24,
+      });
+      return res;
     }
+
+    if (body.action === 'logout') {
+      const res = NextResponse.json({ ok: true });
+      res.cookies.delete(ADMIN_COOKIE_NAME);
+      return res;
+    }
+
+    if (!isAdminAuthorized(req)) {
+      return NextResponse.json({ error: 'Session admin requise.' }, { status: 401 });
+    }
+
+    const supabase = getServiceSupabase();
 
     if (body.action === 'create_beacon') {
       const name = typeof body.name === 'string' ? body.name.trim() : '';
@@ -147,7 +174,6 @@ export async function POST(req: Request) {
         );
       }
 
-      // Répartition uniforme au départ : cycles mélangés des X balises
       const startPool: string[] = [];
       while (startPool.length < teamIds.length) {
         startPool.push(...shuffleArray(beaconIds));
@@ -163,18 +189,18 @@ export async function POST(req: Request) {
         };
       });
 
-      // Réinitialiser les scans et sauvegarder chaque parcours unique
-      await supabase.from('scans').delete().in('team_id', teamIds);
-
-      for (const item of updates) {
-        const { error: updErr } = await supabase
-          .from('teams')
-          .update({
-            beacon_order: item.beaconOrder,
-            current_step: 0,
-          })
-          .eq('id', item.teamId);
-        if (updErr) throw updErr;
+      const { error: rpcErr } = await supabase.rpc('assign_team_routes', { p_routes: updates });
+      if (rpcErr) {
+        if (rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') throw rpcErr;
+        // Fallback si la RPC n'est pas encore déployée
+        await supabase.from('scans').delete().in('team_id', teamIds);
+        for (const item of updates) {
+          const { error: updErr } = await supabase
+            .from('teams')
+            .update({ beacon_order: item.beaconOrder, current_step: 0 })
+            .eq('id', item.teamId);
+          if (updErr) throw updErr;
+        }
       }
 
       return NextResponse.json({
@@ -192,7 +218,7 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   if (!isAdminAuthorized(req)) {
-    return NextResponse.json({ error: 'Mot de passe admin invalide.' }, { status: 401 });
+    return NextResponse.json({ error: 'Session admin requise.' }, { status: 401 });
   }
 
   try {
@@ -268,26 +294,19 @@ export async function PATCH(req: Request) {
 
       const current = list[idx];
       const neighbor = list[swapIdx];
-      const tempStep = 999999;
 
-      // Échange atomique en 3 étapes pour respecter UNIQUE(step_number) et CHECK (>= 1)
-      const { error: e1 } = await supabase
-        .from('clues')
-        .update({ step_number: tempStep })
-        .eq('id', current.id);
-      if (e1) throw e1;
+      const { error: rpcErr } = await supabase.rpc('swap_clue_steps', {
+        p_clue_a: current.id,
+        p_clue_b: neighbor.id,
+      });
 
-      const { error: e2 } = await supabase
-        .from('clues')
-        .update({ step_number: current.step_number })
-        .eq('id', neighbor.id);
-      if (e2) throw e2;
-
-      const { error: e3 } = await supabase
-        .from('clues')
-        .update({ step_number: neighbor.step_number })
-        .eq('id', current.id);
-      if (e3) throw e3;
+      if (rpcErr) {
+        if (rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') throw rpcErr;
+        const tempStep = 999999;
+        await supabase.from('clues').update({ step_number: tempStep }).eq('id', current.id);
+        await supabase.from('clues').update({ step_number: current.step_number }).eq('id', neighbor.id);
+        await supabase.from('clues').update({ step_number: neighbor.step_number }).eq('id', current.id);
+      }
 
       return NextResponse.json({ success: true });
     }
@@ -300,7 +319,7 @@ export async function PATCH(req: Request) {
 
 export async function DELETE(req: Request) {
   if (!isAdminAuthorized(req)) {
-    return NextResponse.json({ error: 'Mot de passe admin invalide.' }, { status: 401 });
+    return NextResponse.json({ error: 'Session admin requise.' }, { status: 401 });
   }
 
   try {
@@ -318,7 +337,6 @@ export async function DELETE(req: Request) {
       const { error } = await supabase.from('beacons').delete().eq('id', id);
       if (error) throw error;
 
-      // Retirer la balise supprimée des beacon_order existants et ajuster current_step
       const { data: teams } = await supabase
         .from('teams')
         .select('id, current_step, beacon_order');
@@ -346,7 +364,6 @@ export async function DELETE(req: Request) {
       const { error } = await supabase.from('clues').delete().eq('id', id);
       if (error) throw error;
 
-      // Ré-indexer les indices restants de 1 à N
       const { data: remaining } = await supabase
         .from('clues')
         .select('id, step_number')

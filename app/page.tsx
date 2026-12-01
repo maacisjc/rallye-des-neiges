@@ -7,6 +7,11 @@ import type { TeamStateResponse } from '@/lib/types';
 
 const SkiMap = dynamic(() => import('@/components/SkiMap'), { ssr: false });
 
+type OfflineScanItem = {
+  token: string;
+  scannedAt: string;
+};
+
 function HomeContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
@@ -19,6 +24,8 @@ function HomeContent() {
 
   const [loading, setLoading] = useState(true);
   const [teamState, setTeamState] = useState<TeamStateResponse | null>(null);
+  const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
   // Accès Admin discret
   const [showAdminForm, setShowAdminForm] = useState(false);
@@ -26,39 +33,100 @@ function HomeContent() {
   const [adminError, setAdminError] = useState('');
   const [checkingAdmin, setCheckingAdmin] = useState(false);
 
-  const loadTeamState = useCallback(async (teamId?: string | null) => {
+  const loadTeamState = useCallback(async () => {
     try {
-      const url = teamId
-        ? `/api/team/state?teamId=${encodeURIComponent(teamId)}`
-        : '/api/team/state';
-      const res = await fetch(url);
+      const res = await fetch('/api/team/state', { cache: 'no-store' });
       if (!res.ok) {
         if (res.status === 401 || res.status === 404) {
-          localStorage.removeItem('rallye_team_id');
           setTeamState(null);
         }
         return;
       }
       const data = (await res.json()) as TeamStateResponse;
-      localStorage.setItem('rallye_team_id', data.team.id);
       setTeamState(data);
     } finally {
       setLoading(false);
     }
   }, []);
 
+  const syncOfflineScans = useCallback(async () => {
+    const raw = localStorage.getItem('rallye_offline_scans');
+    if (!raw) {
+      setPendingOfflineCount(0);
+      return;
+    }
+
+    let queue: OfflineScanItem[] = [];
+    try {
+      queue = JSON.parse(raw) as OfflineScanItem[];
+    } catch {
+      localStorage.removeItem('rallye_offline_scans');
+      setPendingOfflineCount(0);
+      return;
+    }
+
+    if (queue.length === 0) {
+      setPendingOfflineCount(0);
+      return;
+    }
+
+    const remaining: OfflineScanItem[] = [];
+    let syncedCount = 0;
+
+    for (const item of queue) {
+      try {
+        const res = await fetch('/api/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: item.token, scannedAt: item.scannedAt }),
+        });
+        if (res.ok) {
+          syncedCount++;
+        } else if (res.status >= 500 || res.status === 401) {
+          remaining.push(item);
+        }
+      } catch {
+        remaining.push(item);
+      }
+    }
+
+    localStorage.setItem('rallye_offline_scans', JSON.stringify(remaining));
+    setPendingOfflineCount(remaining.length);
+    if (syncedCount > 0) {
+      setSyncMsg(`📶 ${syncedCount} scan(s) hors-ligne synchronisé(s) !`);
+      await loadTeamState();
+    }
+  }, [loadTeamState]);
+
   useEffect(() => {
     let active = true;
     (async () => {
       await Promise.resolve();
       if (!active) return;
-      const savedId = localStorage.getItem('rallye_team_id');
-      await loadTeamState(savedId);
+      await loadTeamState();
+      await syncOfflineScans();
     })();
+
+    const onOnline = () => {
+      void syncOfflineScans();
+    };
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void loadTeamState();
+      }
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
     return () => {
       active = false;
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [loadTeamState]);
+  }, [loadTeamState, syncOfflineScans]);
 
   const handleTeamAuth = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,7 +149,6 @@ function HomeContent() {
         return;
       }
 
-      localStorage.setItem('rallye_team_id', data.team.id);
       const redirect = searchParams.get('redirect');
       if (redirect && redirect.startsWith('/')) {
         router.push(redirect);
@@ -89,7 +156,8 @@ function HomeContent() {
       }
 
       setLoading(true);
-      await loadTeamState(data.team.id);
+      await loadTeamState();
+      await syncOfflineScans();
     } catch {
       setAuthError('Erreur réseau. Réessaie.');
     } finally {
@@ -98,7 +166,6 @@ function HomeContent() {
   };
 
   const handleLogout = async () => {
-    localStorage.removeItem('rallye_team_id');
     await fetch('/api/team/auth', { method: 'DELETE' });
     setTeamState(null);
     setTeamName('');
@@ -111,28 +178,18 @@ function HomeContent() {
     setCheckingAdmin(true);
 
     try {
-      const expectedLocal = process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin2026';
-      if (adminPassword !== expectedLocal) {
-        setAdminError('Mot de passe admin incorrect.');
-        return;
-      }
-
       const res = await fetch('/api/admin', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-password': adminPassword,
-        },
-        body: JSON.stringify({ action: 'verify_auth' }),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'login', password: adminPassword }),
       });
 
       if (!res.ok) {
-        setAdminError('Mot de passe admin refusé par le serveur.');
+        const data = await res.json().catch(() => ({}));
+        setAdminError(data.error || 'Mot de passe admin incorrect.');
         return;
       }
 
-      sessionStorage.setItem('rallye_admin_auth', 'true');
-      sessionStorage.setItem('rallye_admin_password', adminPassword);
       router.push('/admin');
     } catch {
       setAdminError('Erreur réseau lors de la connexion admin.');
@@ -261,12 +318,12 @@ function HomeContent() {
               </div>
               <div>
                 <label className="block text-xs uppercase text-slate-400 mb-1">
-                  Mot de passe
+                  Mot de passe {authMode === 'register' ? '(4 caractères min.)' : ''}
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={2}
+                  minLength={authMode === 'register' ? 4 : 2}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
@@ -300,7 +357,6 @@ function HomeContent() {
     );
   }
 
-  // TABLEAU DE BORD ÉQUIPE
   const { team, activeBeacon, validatedBeacons, unlockedClues, isCompleted } = teamState;
   const activeHasCoords =
     activeBeacon &&
@@ -324,6 +380,28 @@ function HomeContent() {
       </header>
 
       <main className="max-w-md mx-auto p-4 space-y-6">
+        {syncMsg && (
+          <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-3 text-xs text-emerald-200 flex justify-between items-center">
+            <span>{syncMsg}</span>
+            <button type="button" onClick={() => setSyncMsg(null)} className="text-emerald-400">
+              ✕
+            </button>
+          </div>
+        )}
+
+        {pendingOfflineCount > 0 && (
+          <div className="bg-amber-500/15 border border-amber-500/40 rounded-2xl p-3 text-xs text-amber-200 flex items-center justify-between gap-2">
+            <span>📶 {pendingOfflineCount} scan(s) en attente de réseau 4G...</span>
+            <button
+              type="button"
+              onClick={() => void syncOfflineScans()}
+              className="px-2.5 py-1 bg-amber-500/25 rounded-lg font-semibold"
+            >
+              Synchroniser
+            </button>
+          </div>
+        )}
+
         {/* Objectif actuel */}
         <section>
           {team.total_steps === 0 ? (
@@ -365,7 +443,7 @@ function HomeContent() {
             </h2>
             <button
               type="button"
-              onClick={() => loadTeamState(team.id)}
+              onClick={() => void loadTeamState()}
               className="text-xs text-blue-400 hover:text-blue-300"
             >
               🔄 Actualiser

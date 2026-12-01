@@ -8,7 +8,7 @@ import type { AdminBeacon, AdminClue, AdminTeam } from '@/lib/types';
 export default function AdminPage() {
   const router = useRouter();
 
-  const [adminPassword, setAdminPassword] = useState<string | null>(null);
+  const [authorized, setAuthorized] = useState(false);
   const [loading, setLoading] = useState(true);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
@@ -33,91 +33,71 @@ export default function AdminPage() {
   // Bloc 3 : Génération des parcours
   const [generatingRoutes, setGeneratingRoutes] = useState(false);
 
-  const fetchAdminData = useCallback(
-    async (pwd: string) => {
-      try {
-        const res = await fetch('/api/admin', {
-          headers: { 'x-admin-password': pwd },
-        });
-        if (res.status === 401) {
-          sessionStorage.removeItem('rallye_admin_auth');
-          sessionStorage.removeItem('rallye_admin_password');
-          router.replace('/');
-          return;
-        }
-        const data = await res.json();
-        if (!res.ok) {
-          setStatusMsg(`❌ ${data.error || 'Erreur de chargement'}`);
-          return;
-        }
-
-        const loadedBeacons = (data.beacons || []) as AdminBeacon[];
-        const loadedClues = (data.clues || []) as AdminClue[];
-        setBeacons(loadedBeacons);
-        setClues(loadedClues);
-        setTeams((data.teams || []) as AdminTeam[]);
-
-        const nextGps: Record<string, { lat: string; lng: string }> = {};
-        for (const b of loadedBeacons) {
-          nextGps[b.id] = {
-            lat: b.latitude != null ? String(b.latitude) : '',
-            lng: b.longitude != null ? String(b.longitude) : '',
-          };
-        }
-        setGpsEdits(nextGps);
-
-        const nextClues: Record<string, string> = {};
-        for (const c of loadedClues) {
-          nextClues[c.id] = c.content;
-        }
-        setClueEdits(nextClues);
-      } catch {
-        setStatusMsg('❌ Impossible de contacter le serveur.');
-      } finally {
-        setLoading(false);
+  const fetchAdminData = useCallback(async () => {
+    try {
+      const res = await fetch('/api/admin', { cache: 'no-store' });
+      if (res.status === 401) {
+        router.replace('/');
+        return;
       }
-    },
-    [router]
-  );
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error || 'Erreur de chargement'}`);
+        return;
+      }
 
-  // Protection de la route /admin : redirige vers '/' si non authentifié
+      setAuthorized(true);
+      const loadedBeacons = (data.beacons || []) as AdminBeacon[];
+      const loadedClues = (data.clues || []) as AdminClue[];
+      setBeacons(loadedBeacons);
+      setClues(loadedClues);
+      setTeams((data.teams || []) as AdminTeam[]);
+
+      const nextGps: Record<string, { lat: string; lng: string }> = {};
+      for (const b of loadedBeacons) {
+        nextGps[b.id] = {
+          lat: b.latitude != null ? String(b.latitude) : '',
+          lng: b.longitude != null ? String(b.longitude) : '',
+        };
+      }
+      setGpsEdits(nextGps);
+
+      const nextClues: Record<string, string> = {};
+      for (const c of loadedClues) {
+        nextClues[c.id] = c.content;
+      }
+      setClueEdits(nextClues);
+    } catch {
+      setStatusMsg('❌ Impossible de contacter le serveur.');
+    } finally {
+      setLoading(false);
+    }
+  }, [router]);
+
+  // Protection serveur de /admin : vérifie le cookie HttpOnly signé via GET /api/admin
   useEffect(() => {
     let active = true;
     (async () => {
       await Promise.resolve();
       if (!active) return;
-
-      const isAuthed = sessionStorage.getItem('rallye_admin_auth') === 'true';
-      const pwd = sessionStorage.getItem('rallye_admin_password');
-
-      if (!isAuthed || !pwd) {
-        router.replace('/');
-        return;
-      }
-
-      setAdminPassword(pwd);
-      await fetchAdminData(pwd);
+      await fetchAdminData();
     })();
-
     return () => {
       active = false;
     };
-  }, [fetchAdminData, router]);
+  }, [fetchAdminData]);
 
   // --- BLOC 1 : BALISES ---
   const handleCreateBeacon = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminPassword || !newBeaconName.trim()) return;
+    if (!newBeaconName.trim()) return;
     setCreatingBeacon(true);
     setStatusMsg(null);
 
     try {
       const res = await fetch('/api/admin', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-password': adminPassword,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'create_beacon',
           name: newBeaconName.trim(),
@@ -135,14 +115,13 @@ export default function AdminPage() {
       setNewBeaconLat('');
       setNewBeaconLng('');
       setStatusMsg(`✅ Balise "${data.beacon.name}" ajoutée.`);
-      await fetchAdminData(adminPassword);
+      await fetchAdminData();
     } finally {
       setCreatingBeacon(false);
     }
   };
 
   const handleSaveBeaconGps = async (beaconId: string) => {
-    if (!adminPassword) return;
     const coords = gpsEdits[beaconId] || { lat: '', lng: '' };
     const latitude = coords.lat.trim() === '' ? null : Number(coords.lat);
     const longitude = coords.lng.trim() === '' ? null : Number(coords.lng);
@@ -154,10 +133,7 @@ export default function AdminPage() {
 
     const res = await fetch('/api/admin', {
       method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-admin-password': adminPassword,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'update_beacon',
         id: beaconId,
@@ -172,11 +148,11 @@ export default function AdminPage() {
     }
 
     setStatusMsg(`✅ GPS mis à jour pour "${data.beacon.name}".`);
-    await fetchAdminData(adminPassword);
+    await fetchAdminData();
   };
 
   const handleCalibrateBeaconGps = (beacon: AdminBeacon) => {
-    if (!adminPassword || !navigator.geolocation) {
+    if (!navigator.geolocation) {
       setStatusMsg('❌ Géolocalisation indisponible sur cet appareil.');
       return;
     }
@@ -188,10 +164,7 @@ export default function AdminPage() {
         const longitude = Number(pos.coords.longitude.toFixed(6));
         const res = await fetch('/api/admin', {
           method: 'PATCH',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-admin-password': adminPassword,
-          },
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             action: 'update_beacon',
             id: beacon.id,
@@ -203,7 +176,7 @@ export default function AdminPage() {
           setStatusMsg(
             `✅ "${beacon.name}" calibrée (${latitude}, ${longitude} — ±${Math.round(pos.coords.accuracy)}m)`
           );
-          await fetchAdminData(adminPassword);
+          await fetchAdminData();
         } else {
           setStatusMsg('❌ Erreur lors de la sauvegarde GPS.');
         }
@@ -221,19 +194,14 @@ export default function AdminPage() {
   };
 
   const handleDeleteBeacon = async (beacon: AdminBeacon) => {
-    if (!adminPassword) return;
     if (!window.confirm(`Supprimer la balise "${beacon.name}" ?`)) return;
 
-    const res = await fetch(
-      `/api/admin?type=beacon&id=${encodeURIComponent(beacon.id)}`,
-      {
-        method: 'DELETE',
-        headers: { 'x-admin-password': adminPassword },
-      }
-    );
+    const res = await fetch(`/api/admin?type=beacon&id=${encodeURIComponent(beacon.id)}`, {
+      method: 'DELETE',
+    });
     if (res.ok) {
       setStatusMsg(`🗑️ Balise "${beacon.name}" supprimée.`);
-      await fetchAdminData(adminPassword);
+      await fetchAdminData();
     } else {
       const data = await res.json();
       setStatusMsg(`❌ ${data.error}`);
@@ -243,16 +211,13 @@ export default function AdminPage() {
   // --- BLOC 2 : INDICES ---
   const handleCreateClue = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!adminPassword || !newClueContent.trim()) return;
+    if (!newClueContent.trim()) return;
     setCreatingClue(true);
 
     try {
       const res = await fetch('/api/admin', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-password': adminPassword,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           action: 'create_clue',
           content: newClueContent.trim(),
@@ -265,23 +230,19 @@ export default function AdminPage() {
       }
       setNewClueContent('');
       setStatusMsg(`✅ Indice n°${data.clue.step_number} ajouté.`);
-      await fetchAdminData(adminPassword);
+      await fetchAdminData();
     } finally {
       setCreatingClue(false);
     }
   };
 
   const handleSaveClue = async (clueId: string) => {
-    if (!adminPassword) return;
     const content = (clueEdits[clueId] || '').trim();
     if (!content) return;
 
     const res = await fetch('/api/admin', {
       method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-admin-password': adminPassword,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'update_clue',
         id: clueId,
@@ -290,18 +251,14 @@ export default function AdminPage() {
     });
     if (res.ok) {
       setStatusMsg('✅ Indice mis à jour.');
-      await fetchAdminData(adminPassword);
+      await fetchAdminData();
     }
   };
 
   const handleReorderClue = async (clueId: string, direction: 'up' | 'down') => {
-    if (!adminPassword) return;
     const res = await fetch('/api/admin', {
       method: 'PATCH',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-admin-password': adminPassword,
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         action: 'reorder_clue',
         id: clueId,
@@ -309,30 +266,24 @@ export default function AdminPage() {
       }),
     });
     if (res.ok) {
-      await fetchAdminData(adminPassword);
+      await fetchAdminData();
     }
   };
 
   const handleDeleteClue = async (clue: AdminClue) => {
-    if (!adminPassword) return;
     if (!window.confirm(`Supprimer l'Indice n°${clue.step_number} ?`)) return;
 
-    const res = await fetch(
-      `/api/admin?type=clue&id=${encodeURIComponent(clue.id)}`,
-      {
-        method: 'DELETE',
-        headers: { 'x-admin-password': adminPassword },
-      }
-    );
+    const res = await fetch(`/api/admin?type=clue&id=${encodeURIComponent(clue.id)}`, {
+      method: 'DELETE',
+    });
     if (res.ok) {
       setStatusMsg(`🗑️ Indice n°${clue.step_number} supprimé.`);
-      await fetchAdminData(adminPassword);
+      await fetchAdminData();
     }
   };
 
   // --- BLOC 3 : ÉQUIPES & GÉNÉRATION DES PARCOURS ---
   const handleGenerateRoutes = async () => {
-    if (!adminPassword) return;
     const hasExistingRoutes = teams.some(
       (t) => (t.beacon_order && t.beacon_order.length > 0) || t.current_step > 0
     );
@@ -349,10 +300,7 @@ export default function AdminPage() {
     try {
       const res = await fetch('/api/admin', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-password': adminPassword,
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'generate_routes' }),
       });
       const data = await res.json();
@@ -363,19 +311,22 @@ export default function AdminPage() {
       setStatusMsg(
         `🎲 Parcours uniques générés pour ${data.teamsCount} équipe(s) sur ${data.beaconsCount} balise(s) !`
       );
-      await fetchAdminData(adminPassword);
+      await fetchAdminData();
     } finally {
       setGeneratingRoutes(false);
     }
   };
 
-  const handleAdminLogout = () => {
-    sessionStorage.removeItem('rallye_admin_auth');
-    sessionStorage.removeItem('rallye_admin_password');
+  const handleAdminLogout = async () => {
+    await fetch('/api/admin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'logout' }),
+    });
     router.replace('/');
   };
 
-  if (loading || !adminPassword) {
+  if (loading || !authorized) {
     return (
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
         Vérification des droits admin...
@@ -396,7 +347,7 @@ export default function AdminPage() {
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => fetchAdminData(adminPassword)}
+              onClick={() => void fetchAdminData()}
               className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg font-medium"
             >
               🔄 Actualiser
@@ -426,9 +377,7 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* ================================================================ */}
-        {/* BLOC 1 : GESTION DES BALISES                                     */}
-        {/* ================================================================ */}
+        {/* BLOC 1 : GESTION DES BALISES */}
         <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-5">
           <div>
             <h2 className="text-lg font-bold">1. Gestion des Balises ({beacons.length})</h2>
@@ -599,9 +548,7 @@ export default function AdminPage() {
           </div>
         </section>
 
-        {/* ================================================================ */}
-        {/* BLOC 2 : GESTION DES INDICES INDÉPENDANTS                        */}
-        {/* ================================================================ */}
+        {/* BLOC 2 : GESTION DES INDICES INDÉPENDANTS */}
         <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div>
             <h2 className="text-lg font-bold">2. Gestion des Indices ({clues.length})</h2>
@@ -697,9 +644,7 @@ export default function AdminPage() {
           </div>
         </section>
 
-        {/* ================================================================ */}
-        {/* BLOC 3 : GESTION DES ÉQUIPES & GÉNÉRATION DES PARCOURS           */}
-        {/* ================================================================ */}
+        {/* BLOC 3 : GESTION DES ÉQUIPES & GÉNÉRATION DES PARCOURS */}
         <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>

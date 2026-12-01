@@ -1,16 +1,17 @@
 import { NextResponse } from 'next/server';
 import {
+  TEAM_COOKIE_NAME,
+  createTeamSessionToken,
   getServiceSupabase,
   hashPassword,
   verifyPassword,
 } from '@/lib/server-supabase';
 
-const COOKIE_NAME = 'rallye_team_id';
-
 function setSessionCookie(res: NextResponse, teamId: string) {
-  res.cookies.set(COOKIE_NAME, teamId, {
+  res.cookies.set(TEAM_COOKIE_NAME, createTeamSessionToken(teamId), {
     httpOnly: true,
     sameSite: 'lax',
+    secure: process.env.NODE_ENV === 'production',
     path: '/',
     maxAge: 60 * 60 * 24 * 7,
   });
@@ -23,9 +24,23 @@ export async function POST(req: Request) {
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
 
-    if (name.length < 2 || password.length < 2) {
+    if (name.length < 2) {
       return NextResponse.json(
-        { error: "Le nom d'équipe et le mot de passe doivent contenir au moins 2 caractères." },
+        { error: "Le nom d'équipe doit contenir au moins 2 caractères." },
+        { status: 400 }
+      );
+    }
+
+    if (mode === 'register' && password.length < 4) {
+      return NextResponse.json(
+        { error: 'Le mot de passe doit contenir au moins 4 caractères.' },
+        { status: 400 }
+      );
+    }
+
+    if (mode === 'login' && password.length < 2) {
+      return NextResponse.json(
+        { error: 'Mot de passe invalide.' },
         { status: 400 }
       );
     }
@@ -99,6 +114,6 @@ export async function POST(req: Request) {
 
 export async function DELETE() {
   const res = NextResponse.json({ success: true });
-  res.cookies.delete(COOKIE_NAME);
+  res.cookies.delete(TEAM_COOKIE_NAME);
   return res;
 }

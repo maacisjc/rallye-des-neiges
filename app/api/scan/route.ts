@@ -1,18 +1,27 @@
 import { NextResponse } from 'next/server';
-import { getServiceSupabase, readCookieValue } from '@/lib/server-supabase';
+import { getAuthenticatedTeamId, getServiceSupabase } from '@/lib/server-supabase';
 import type { PublicBeacon } from '@/lib/types';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+type RpcScanResult = {
+  status: number;
+  error?: string;
+  requireAuth?: boolean;
+  success?: boolean;
+  stepNumber?: number;
+  totalSteps?: number;
+  beaconName?: string;
+  clue?: string | null;
+  nextBeacon?: PublicBeacon | null;
+  isCompleted?: boolean;
+};
+
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const token = typeof body.token === 'string' ? body.token.trim() : '';
-    const teamId =
-      (typeof body.teamId === 'string' && body.teamId.trim()) ||
-      readCookieValue(req, 'rallye_team_id');
-
+    // Sécurité anti-IDOR : on identifie l'équipe UNIQUEMENT via le cookie HttpOnly signé HMAC
+    const teamId = getAuthenticatedTeamId(req);
     if (!teamId) {
       return NextResponse.json(
         { error: "Connecte-toi à ton équipe avant de scanner une balise.", requireAuth: true },
@@ -20,6 +29,8 @@ export async function POST(req: Request) {
       );
     }
 
+    const body = await req.json();
+    const token = typeof body.token === 'string' ? body.token.trim() : '';
     if (!token || !UUID_REGEX.test(token)) {
       return NextResponse.json(
         { error: 'Token de balise invalide ou corrompu.' },
@@ -27,7 +38,44 @@ export async function POST(req: Request) {
       );
     }
 
+    const parsedDate =
+      typeof body.scannedAt === 'string' ? new Date(body.scannedAt) : new Date();
+    const scannedAtIso = Number.isNaN(parsedDate.getTime())
+      ? new Date().toISOString()
+      : parsedDate.toISOString();
+
     const supabase = getServiceSupabase();
+
+    // 1. Chemin principal : RPC PostgreSQL atomique (transaction + FOR UPDATE)
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('validate_beacon_scan', {
+      p_team_id: teamId,
+      p_token: token,
+      p_scanned_at: scannedAtIso,
+    });
+
+    if (!rpcErr && rpcData) {
+      const result = rpcData as RpcScanResult;
+      if (result.status && result.status !== 200) {
+        return NextResponse.json(
+          { error: result.error || 'Validation refusée.', requireAuth: Boolean(result.requireAuth) },
+          { status: result.status }
+        );
+      }
+      return NextResponse.json({
+        success: true,
+        stepNumber: result.stepNumber,
+        totalSteps: result.totalSteps,
+        beaconName: result.beaconName,
+        clue: result.clue ?? null,
+        nextBeacon: result.nextBeacon ?? null,
+        isCompleted: Boolean(result.isCompleted),
+      });
+    }
+
+    // 2. Fallback si la RPC n'est pas encore déployée dans Supabase
+    if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+      throw rpcErr;
+    }
 
     const [{ data: team, error: teamErr }, { data: beacon, error: beaconErr }] =
       await Promise.all([
@@ -66,10 +114,7 @@ export async function POST(req: Request) {
 
     if (beaconOrder.length === 0) {
       return NextResponse.json(
-        {
-          error:
-            "Aucun parcours n'a encore été généré pour ton équipe. Patiente jusqu'au lancement par l'organisateur.",
-        },
+        { error: "Aucun parcours n'a encore été généré pour ton équipe." },
         { status: 400 }
       );
     }
@@ -82,8 +127,6 @@ export async function POST(req: Request) {
     }
 
     const expectedBeaconId = beaconOrder[currentStep];
-
-    // Vérification stricte de l'ordre
     if (beacon.id !== expectedBeaconId) {
       const alreadyValidated = beaconOrder.slice(0, currentStep).includes(beacon.id);
       return NextResponse.json(
@@ -98,7 +141,6 @@ export async function POST(req: Request) {
 
     const nextStep = currentStep + 1;
 
-    // Mise à jour atomique pour éviter les doubles validations concurrentes
     const { data: updatedTeam, error: updateErr } = await supabase
       .from('teams')
       .update({ current_step: nextStep })
@@ -119,21 +161,19 @@ export async function POST(req: Request) {
       team_id: team.id,
       beacon_id: beacon.id,
       step_number: nextStep,
-      scanned_at: new Date().toISOString(),
+      scanned_at: scannedAtIso,
     });
 
     if (scanInsertErr && scanInsertErr.code !== '23505') {
       throw scanInsertErr;
     }
 
-    // Récupérer l'indice global correspondant au rang nextStep (indépendant de la balise)
     const { data: clue } = await supabase
       .from('clues')
       .select('step_number, content')
       .eq('step_number', nextStep)
       .maybeSingle();
 
-    // Révéler la balise suivante s'il reste des étapes
     let nextBeacon: PublicBeacon | null = null;
     const isCompleted = nextStep >= beaconOrder.length;
     if (!isCompleted) {
@@ -143,9 +183,7 @@ export async function POST(req: Request) {
         .select('id, name, latitude, longitude')
         .eq('id', nextId)
         .maybeSingle();
-      if (nb) {
-        nextBeacon = nb as PublicBeacon;
-      }
+      if (nb) nextBeacon = nb as PublicBeacon;
     }
 
     return NextResponse.json({
