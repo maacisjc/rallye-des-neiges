@@ -18,6 +18,19 @@ type OfflineScanItem = {
   scannedAt: string;
 };
 
+const CONFETTI_PIECES = [
+  { left: '8%', color: '#f97316', delay: '0s' },
+  { left: '16%', color: '#2563eb', delay: '0.12s' },
+  { left: '24%', color: '#10b981', delay: '0.05s' },
+  { left: '34%', color: '#eab308', delay: '0.18s' },
+  { left: '44%', color: '#ec4899', delay: '0.08s' },
+  { left: '54%', color: '#2563eb', delay: '0.15s' },
+  { left: '64%', color: '#f97316', delay: '0.03s' },
+  { left: '74%', color: '#10b981', delay: '0.2s' },
+  { left: '82%', color: '#eab308', delay: '0.1s' },
+  { left: '90%', color: '#ec4899', delay: '0.16s' },
+];
+
 function saveOfflineScan(token: string) {
   try {
     const raw = localStorage.getItem('rallye_offline_scans');
@@ -90,8 +103,11 @@ function ScanProcessor() {
       }
 
       removeOfflineScan(token);
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        navigator.vibrate([80, 40, 140]);
+      }
       setStatus('success');
-      setMessage(`Étape ${data.stepNumber} / ${data.totalSteps} validée — ${data.beaconName}`);
+      setMessage(`Étape ${data.stepNumber} / ${data.totalSteps} — ${data.beaconName}`);
       setResult(data as ScanSuccessData);
     } catch {
       saveOfflineScan(token);
@@ -127,57 +143,80 @@ function ScanProcessor() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-white flex flex-col items-center justify-center p-6 text-center">
-      <div className="max-w-md w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl space-y-5">
-        <h1 className="text-xl font-bold">
-          {status === 'validating' && '⏳ Validation de la balise...'}
-          {status === 'auth_required' && '🔐 Connexion équipe requise'}
-          {status === 'success' && '🎉 Balise Validée !'}
+    <div className="min-h-screen bg-slate-50 text-slate-950 flex flex-col items-center justify-center p-5 text-center">
+      <div className="relative overflow-hidden max-w-md w-full bg-white border-2 border-slate-900 rounded-3xl p-6 shadow-xl space-y-5">
+        {/* Confettis CSS légers en cas de succès */}
+        {status === 'success' && (
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-40">
+            {CONFETTI_PIECES.map((c, idx) => (
+              <span
+                key={idx}
+                className="animate-confetti absolute top-2 w-2.5 h-3.5 rounded-sm"
+                style={{
+                  left: c.left,
+                  backgroundColor: c.color,
+                  animationDelay: c.delay,
+                }}
+              />
+            ))}
+          </div>
+        )}
+
+        {status === 'success' && (
+          <div className="animate-scan-pop mx-auto w-20 h-20 rounded-full bg-emerald-600 border-4 border-slate-950 flex items-center justify-center shadow-lg">
+            <span className="text-4xl text-white font-black">✓</span>
+          </div>
+        )}
+
+        <h1 className="text-2xl font-black text-slate-950">
+          {status === 'validating' && '⏳ Validation...'}
+          {status === 'auth_required' && '🔐 Connexion requise'}
+          {status === 'success' && '🎉 BALISE VALIDÉE !'}
           {status === 'offline' && '📶 Hors-Ligne (Sauvegardé)'}
           {status === 'error' && '❌ Scan refusé'}
         </h1>
 
-        <p className="text-slate-300 text-sm">{message}</p>
+        <p className="text-slate-700 text-base font-bold">{message}</p>
 
         {status === 'success' && result && (
           <div className="space-y-3 text-left">
             {result.clue ? (
-              <div className="bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 space-y-1">
-                <p className="text-xs uppercase tracking-wider text-amber-400 font-semibold">
-                  Indice n°{result.stepNumber} débloqué :
+              <div className="bg-amber-100 border-2 border-amber-600 rounded-2xl p-4 space-y-1">
+                <p className="text-xs uppercase tracking-wider text-amber-900 font-black">
+                  💡 Indice n°{result.stepNumber} débloqué :
                 </p>
-                <p className="text-sm text-amber-100 font-medium">{result.clue}</p>
+                <p className="text-base text-slate-950 font-bold">{result.clue}</p>
               </div>
             ) : (
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-400">
+              <div className="bg-slate-100 border-2 border-slate-300 rounded-2xl p-3.5 text-sm font-semibold text-slate-700">
                 Aucun texte d&apos;indice configuré pour l&apos;étape {result.stepNumber}.
               </div>
             )}
 
             {result.isCompleted ? (
-              <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-xl p-4 space-y-1">
-                <p className="text-xs uppercase tracking-wider text-emerald-300 font-semibold">
+              <div className="bg-emerald-100 border-2 border-emerald-700 rounded-2xl p-4 space-y-1">
+                <p className="text-xs uppercase tracking-wider text-emerald-900 font-black">
                   🏁 Dernière balise validée !
                 </p>
-                <p className="text-sm text-emerald-100">
+                <p className="text-base font-bold text-emerald-950">
                   Bravo ! Vous avez terminé les {result.totalSteps} étapes de votre parcours.
                 </p>
               </div>
             ) : (
               result.nextBeacon && (
-                <div className="bg-orange-500/15 border border-orange-500/40 rounded-xl p-4 space-y-1">
-                  <p className="text-xs uppercase tracking-wider text-orange-300 font-semibold">
+                <div className="bg-orange-100 border-2 border-orange-600 rounded-2xl p-4 space-y-1">
+                  <p className="text-xs uppercase tracking-wider text-orange-900 font-black">
                     🎯 Prochaine balise révélée ({result.stepNumber + 1} / {result.totalSteps}) :
                   </p>
-                  <p className="text-base font-bold text-white">{result.nextBeacon.name}</p>
+                  <p className="text-lg font-black text-slate-950">{result.nextBeacon.name}</p>
                   {typeof result.nextBeacon.latitude === 'number' &&
                   typeof result.nextBeacon.longitude === 'number' ? (
-                    <p className="text-xs font-mono text-orange-200">
+                    <p className="text-xs font-mono font-bold text-slate-700">
                       GPS : {result.nextBeacon.latitude.toFixed(5)},{' '}
                       {result.nextBeacon.longitude.toFixed(5)}
                     </p>
                   ) : (
-                    <p className="text-xs text-amber-200">Coordonnées GPS en attente</p>
+                    <p className="text-xs font-bold text-amber-900">Coordonnées GPS en attente</p>
                   )}
                 </div>
               )
@@ -189,7 +228,7 @@ function ScanProcessor() {
           <button
             type="button"
             onClick={() => void submitScan()}
-            className="w-full py-2.5 bg-amber-600 hover:bg-amber-500 rounded-xl font-semibold text-sm transition"
+            className="w-full min-h-[56px] py-3.5 bg-amber-500 hover:bg-amber-600 text-slate-950 border-2 border-slate-950 rounded-2xl font-black text-base transition active:scale-[0.98]"
           >
             🔄 Réessayer maintenant
           </button>
@@ -199,7 +238,7 @@ function ScanProcessor() {
           <button
             type="button"
             onClick={handleGoToLogin}
-            className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 rounded-xl font-semibold transition"
+            className="w-full min-h-[60px] py-4 bg-emerald-600 hover:bg-emerald-700 text-white border-2 border-slate-950 rounded-2xl font-black text-base shadow-md transition active:scale-[0.98]"
           >
             Se connecter / Créer une équipe
           </button>
@@ -207,9 +246,9 @@ function ScanProcessor() {
           <button
             type="button"
             onClick={() => router.push('/')}
-            className="w-full py-3 bg-blue-600 hover:bg-blue-500 rounded-xl font-semibold transition"
+            className="w-full min-h-[60px] py-4 bg-blue-600 hover:bg-blue-700 text-white border-2 border-slate-950 rounded-2xl font-black text-lg shadow-md transition active:scale-[0.98]"
           >
-            Retour à la carte
+            🗺️ Retour à la carte
           </button>
         )}
       </div>
@@ -219,7 +258,13 @@ function ScanProcessor() {
 
 export default function ScanPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-slate-950 p-6 text-white">Chargement...</div>}>
+    <Suspense
+      fallback={
+        <div className="min-h-screen bg-slate-50 text-slate-950 font-bold p-6 flex items-center justify-center">
+          Chargement...
+        </div>
+      }
+    >
       <ScanProcessor />
     </Suspense>
   );

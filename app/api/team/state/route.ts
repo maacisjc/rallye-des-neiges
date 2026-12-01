@@ -4,10 +4,14 @@ import {
   getAuthenticatedTeamId,
   getServiceSupabase,
 } from '@/lib/server-supabase';
-import type { PublicBeacon, UnlockedClue, ValidatedBeacon } from '@/lib/types';
+import type { PublicBeacon, TeamStateResponse, UnlockedClue, ValidatedBeacon } from '@/lib/types';
+
+type DashboardRpcResult = TeamStateResponse & {
+  found: boolean;
+};
 
 export async function GET(req: Request) {
-  // Sécurité anti-IDOR : on lit UNIQUEMENT le cookie HttpOnly signé HMAC, jamais un query param client
+  // Sécurité anti-IDOR : on lit UNIQUEMENT le cookie HttpOnly signé HMAC
   const teamId = getAuthenticatedTeamId(req);
 
   if (!teamId) {
@@ -17,6 +21,33 @@ export async function GET(req: Request) {
   try {
     const supabase = getServiceSupabase();
 
+    // 1. Chemin rapide : 1 seule RPC PostgreSQL
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('get_team_dashboard_state', {
+      p_team_id: teamId,
+    });
+
+    if (!rpcErr && rpcData) {
+      const result = rpcData as DashboardRpcResult;
+      if (!result.found) {
+        const res = NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+        res.cookies.delete(TEAM_COOKIE_NAME);
+        return res;
+      }
+
+      return NextResponse.json({
+        team: result.team,
+        activeBeacon: result.activeBeacon ?? null,
+        validatedBeacons: result.validatedBeacons ?? [],
+        unlockedClues: result.unlockedClues ?? [],
+        isCompleted: Boolean(result.isCompleted),
+      });
+    }
+
+    if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+      throw rpcErr;
+    }
+
+    // 2. Fallback si get_team_dashboard_state n'est pas encore déployée
     const [
       { data: team, error: teamErr },
       { data: beaconsData, error: bErr },
@@ -55,14 +86,12 @@ export async function GET(req: Request) {
     const currentStep = Math.min(Math.max(Number(team.current_step || 0), 0), totalSteps);
     const isCompleted = totalSteps > 0 && currentStep >= totalSteps;
 
-    // Seule la balise correspondant à l'étape courante (current_step) est exposée
     let activeBeacon: PublicBeacon | null = null;
     if (currentStep < totalSteps) {
       const activeId = beaconOrder[currentStep];
       activeBeacon = beaconMap.get(activeId) || null;
     }
 
-    // Balises déjà validées (étapes 1..currentStep)
     const scanByStep = new Map<number, string>(
       (scansData || []).map((s) => [Number(s.step_number), String(s.scanned_at)])
     );
@@ -78,7 +107,6 @@ export async function GET(req: Request) {
       }
     }
 
-    // Indices débloqués : strictement ceux dont step_number <= currentStep
     const unlockedClues: UnlockedClue[] = ((cluesData || []) as UnlockedClue[]).filter(
       (c) => c.step_number >= 1 && c.step_number <= currentStep
     );

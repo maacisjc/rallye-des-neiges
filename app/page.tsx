@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
+import { formatDistance, getDistanceMeters } from '@/lib/distance';
 import type { TeamStateResponse } from '@/lib/types';
 
 const SkiMap = dynamic(() => import('@/components/SkiMap'), { ssr: false });
@@ -23,7 +24,9 @@ function HomeContent() {
   const [submittingAuth, setSubmittingAuth] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [teamState, setTeamState] = useState<TeamStateResponse | null>(null);
+  const [userPos, setUserPos] = useState<[number, number] | null>(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
 
@@ -33,7 +36,12 @@ function HomeContent() {
   const [adminError, setAdminError] = useState('');
   const [checkingAdmin, setCheckingAdmin] = useState(false);
 
-  const loadTeamState = useCallback(async () => {
+  const handlePositionChange = useCallback((pos: [number, number] | null) => {
+    setUserPos(pos);
+  }, []);
+
+  const loadTeamState = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setRefreshing(true);
     try {
       const res = await fetch('/api/team/state', { cache: 'no-store' });
       if (!res.ok) {
@@ -46,6 +54,7 @@ function HomeContent() {
       setTeamState(data);
     } finally {
       setLoading(false);
+      setRefreshing(false);
     }
   }, []);
 
@@ -199,21 +208,21 @@ function HomeContent() {
   };
 
   const AdminAccessSection = (
-    <section className="mt-8 pt-6 border-t border-slate-800/70">
+    <section className="mt-8 pt-6 border-t-2 border-slate-200">
       {!showAdminForm ? (
         <div className="text-center">
           <button
             type="button"
             onClick={() => setShowAdminForm(true)}
-            className="text-xs text-slate-500 hover:text-slate-300 transition"
+            className="text-xs font-semibold text-slate-500 hover:text-slate-900 py-2 px-4 transition"
           >
             Accès Admin
           </button>
         </div>
       ) : (
-        <div className="bg-slate-900/70 border border-slate-800 rounded-2xl p-4 space-y-3">
+        <div className="bg-white border-2 border-slate-900 rounded-2xl p-4 space-y-3 shadow-sm">
           <div className="flex items-center justify-between">
-            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
               Accès Admin
             </h2>
             <button
@@ -222,29 +231,29 @@ function HomeContent() {
                 setShowAdminForm(false);
                 setAdminError('');
               }}
-              className="text-xs text-slate-500 hover:text-white"
+              className="text-sm font-bold text-slate-500 hover:text-slate-950 px-2"
             >
               ✕
             </button>
           </div>
-          <form onSubmit={handleAdminLogin} className="flex gap-2">
+          <form onSubmit={handleAdminLogin} className="flex flex-col sm:flex-row gap-2">
             <input
               type="password"
               required
               value={adminPassword}
               onChange={(e) => setAdminPassword(e.target.value)}
               placeholder="Mot de passe admin"
-              className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-blue-500 outline-none"
+              className="flex-1 min-h-[48px] px-3.5 py-2.5 rounded-xl bg-slate-50 border-2 border-slate-300 text-slate-950 text-base focus:border-blue-600 outline-none"
             />
             <button
               type="submit"
               disabled={checkingAdmin}
-              className="px-4 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-xl text-xs font-semibold transition"
+              className="min-h-[48px] px-5 py-2.5 bg-slate-950 hover:bg-slate-800 text-white disabled:opacity-50 rounded-xl text-sm font-extrabold transition"
             >
               {checkingAdmin ? '...' : 'Connexion Admin'}
             </button>
           </form>
-          {adminError && <p className="text-xs text-red-400">{adminError}</p>}
+          {adminError && <p className="text-xs font-bold text-red-600">{adminError}</p>}
         </div>
       )}
     </section>
@@ -252,35 +261,37 @@ function HomeContent() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+      <div className="min-h-screen bg-slate-50 text-slate-950 font-bold text-lg flex items-center justify-center">
         Chargement...
       </div>
     );
   }
 
-  // ÉCRAN CONNEXION / INSCRIPTION ÉQUIPE
+  // ÉCRAN CONNEXION / INSCRIPTION ÉQUIPE (HAUTE VISIBILITÉ)
   if (!teamState) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex flex-col justify-center p-6">
-        <div className="max-w-sm w-full mx-auto">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 shadow-xl">
+      <div className="min-h-screen bg-slate-50 text-slate-950 flex flex-col justify-center p-5">
+        <div className="max-w-md w-full mx-auto">
+          <div className="bg-white border-2 border-slate-900 rounded-3xl p-6 shadow-lg">
             <div className="text-center mb-6">
-              <span className="text-3xl">🎿🍺</span>
-              <h1 className="text-2xl font-bold mt-2">Rallye des Neiges</h1>
-              <p className="text-slate-400 text-sm">San Sicario — Chasse au Fût CSE</p>
+              <span className="text-4xl">🎿🍺</span>
+              <h1 className="text-2xl font-black mt-2 text-slate-950">Rallye des Neiges</h1>
+              <p className="text-slate-600 font-semibold text-sm">
+                San Sicario — Chasse au Fût CSE
+              </p>
             </div>
 
-            <div className="grid grid-cols-2 gap-1.5 bg-slate-950 p-1 rounded-xl border border-slate-800 mb-5">
+            <div className="grid grid-cols-2 gap-2 bg-slate-100 p-1.5 rounded-2xl border-2 border-slate-200 mb-5">
               <button
                 type="button"
                 onClick={() => {
                   setAuthMode('login');
                   setAuthError('');
                 }}
-                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                className={`min-h-[48px] rounded-xl text-sm font-extrabold transition ${
                   authMode === 'login'
-                    ? 'bg-blue-600 text-white'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-blue-600 text-white shadow'
+                    : 'text-slate-700 hover:text-slate-950'
                 }`}
               >
                 Se connecter
@@ -291,10 +302,10 @@ function HomeContent() {
                   setAuthMode('register');
                   setAuthError('');
                 }}
-                className={`py-2 rounded-lg text-xs font-semibold transition ${
+                className={`min-h-[48px] rounded-xl text-sm font-extrabold transition ${
                   authMode === 'register'
-                    ? 'bg-emerald-600 text-white'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-emerald-600 text-white shadow'
+                    : 'text-slate-700 hover:text-slate-950'
                 }`}
               >
                 Créer une équipe
@@ -303,7 +314,7 @@ function HomeContent() {
 
             <form onSubmit={handleTeamAuth} className="space-y-4">
               <div>
-                <label className="block text-xs uppercase text-slate-400 mb-1">
+                <label className="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">
                   Nom d&apos;équipe
                 </label>
                 <input
@@ -313,11 +324,11 @@ function HomeContent() {
                   value={teamName}
                   onChange={(e) => setTeamName(e.target.value)}
                   placeholder="Ex: Les Bronzés"
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-blue-500 outline-none"
+                  className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-slate-50 border-2 border-slate-300 text-slate-950 text-base font-semibold focus:border-blue-600 outline-none"
                 />
               </div>
               <div>
-                <label className="block text-xs uppercase text-slate-400 mb-1">
+                <label className="block text-xs font-extrabold uppercase text-slate-700 mb-1.5">
                   Mot de passe {authMode === 'register' ? '(4 caractères min.)' : ''}
                 </label>
                 <input
@@ -327,19 +338,23 @@ function HomeContent() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full px-4 py-3 rounded-xl bg-slate-950 border border-slate-800 focus:border-blue-500 outline-none"
+                  className="w-full min-h-[52px] px-4 py-3 rounded-2xl bg-slate-50 border-2 border-slate-300 text-slate-950 text-base font-semibold focus:border-blue-600 outline-none"
                 />
               </div>
 
-              {authError && <p className="text-red-400 text-sm">{authError}</p>}
+              {authError && (
+                <p className="text-red-700 bg-red-50 border-2 border-red-300 rounded-xl px-3 py-2 text-sm font-bold">
+                  {authError}
+                </p>
+              )}
 
               <button
                 type="submit"
                 disabled={submittingAuth}
-                className={`w-full py-3 rounded-xl font-bold transition disabled:opacity-50 ${
+                className={`w-full min-h-[56px] py-3.5 rounded-2xl font-black text-base text-white border-2 border-slate-950 shadow-md transition active:scale-[0.98] disabled:opacity-50 ${
                   authMode === 'register'
-                    ? 'bg-emerald-600 hover:bg-emerald-500'
-                    : 'bg-blue-600 hover:bg-blue-500'
+                    ? 'bg-emerald-600 hover:bg-emerald-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
                 }`}
               >
                 {submittingAuth
@@ -357,108 +372,132 @@ function HomeContent() {
     );
   }
 
+  // TABLEAU DE BORD ÉQUIPE (MODE SOLEIL & GANTS)
   const { team, activeBeacon, validatedBeacons, unlockedClues, isCompleted } = teamState;
   const activeHasCoords =
     activeBeacon &&
     typeof activeBeacon.latitude === 'number' &&
     typeof activeBeacon.longitude === 'number';
 
+  const liveDistanceMeters =
+    userPos && activeHasCoords
+      ? getDistanceMeters(userPos[0], userPos[1], activeBeacon.latitude!, activeBeacon.longitude!)
+      : null;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-white pb-12">
-      <header className="bg-slate-900 border-b border-slate-800 px-5 py-4 flex justify-between items-center sticky top-0 z-20">
+    <div className="min-h-screen bg-slate-50 text-slate-950 pb-14">
+      <header className="bg-white border-b-2 border-slate-900 px-4 py-3.5 flex justify-between items-center sticky top-0 z-20 shadow-sm">
         <div>
-          <h1 className="font-bold text-lg leading-tight">{team.name}</h1>
-          <p className="text-xs text-slate-400">
-            Progression : {team.current_step} / {team.total_steps} balise(s)
+          <h1 className="font-black text-xl leading-tight text-slate-950">{team.name}</h1>
+          <p className="text-xs font-bold text-slate-600">
+            Étape {team.current_step} / {team.total_steps} balise(s)
           </p>
         </div>
-        <div className="bg-blue-500/15 border border-blue-500/40 px-3 py-1.5 rounded-xl text-blue-300 text-sm font-bold">
+        <div className="bg-slate-950 text-white px-3.5 py-2 rounded-2xl text-sm font-black">
           {team.total_steps > 0
             ? `${Math.round((team.current_step / team.total_steps) * 100)}%`
-            : 'En attente'}
+            : 'Attente'}
         </div>
       </header>
 
-      <main className="max-w-md mx-auto p-4 space-y-6">
+      <main className="max-w-md mx-auto p-4 space-y-5">
         {syncMsg && (
-          <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-3 text-xs text-emerald-200 flex justify-between items-center">
+          <div className="bg-emerald-100 border-2 border-emerald-700 rounded-2xl p-3.5 text-sm font-bold text-emerald-950 flex justify-between items-center">
             <span>{syncMsg}</span>
-            <button type="button" onClick={() => setSyncMsg(null)} className="text-emerald-400">
+            <button
+              type="button"
+              onClick={() => setSyncMsg(null)}
+              className="text-emerald-900 font-black px-2"
+            >
               ✕
             </button>
           </div>
         )}
 
         {pendingOfflineCount > 0 && (
-          <div className="bg-amber-500/15 border border-amber-500/40 rounded-2xl p-3 text-xs text-amber-200 flex items-center justify-between gap-2">
-            <span>📶 {pendingOfflineCount} scan(s) en attente de réseau 4G...</span>
+          <div className="bg-amber-100 border-2 border-amber-600 rounded-2xl p-3.5 text-sm font-bold text-slate-950 flex items-center justify-between gap-2">
+            <span>📶 {pendingOfflineCount} scan(s) en attente de 4G</span>
             <button
               type="button"
               onClick={() => void syncOfflineScans()}
-              className="px-2.5 py-1 bg-amber-500/25 rounded-lg font-semibold"
+              className="min-h-[44px] px-4 py-2 bg-slate-950 text-white rounded-xl text-xs font-extrabold"
             >
               Synchroniser
             </button>
           </div>
         )}
 
-        {/* Objectif actuel */}
+        {/* Gros bloc Objectif Actuel + Distance en direct */}
         <section>
           {team.total_steps === 0 ? (
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-4 text-sm text-slate-300">
-              ⏳ <strong>Parcours en attente :</strong> l&apos;organisateur n&apos;a pas encore
-              généré les parcours des équipes.
+            <div className="bg-white border-2 border-slate-900 rounded-2xl p-5 text-base font-bold text-slate-800 shadow-sm">
+              ⏳ Parcours en attente : l&apos;organisateur n&apos;a pas encore généré les parcours.
             </div>
           ) : isCompleted ? (
-            <div className="bg-emerald-500/15 border border-emerald-500/40 rounded-2xl p-4 text-sm text-emerald-200">
-              🏁 <strong>Parcours terminé !</strong> Vous avez validé toutes les balises (
-              {team.total_steps}/{team.total_steps}). Utilisez vos indices ci-dessous pour trouver
-              le fût !
+            <div className="bg-emerald-100 border-2 border-emerald-700 rounded-2xl p-5 space-y-1 shadow-sm">
+              <p className="text-base font-black text-emerald-950">🏁 PARCOURS TERMINÉ !</p>
+              <p className="text-sm font-semibold text-emerald-900">
+                Vous avez validé toutes les balises ({team.total_steps}/{team.total_steps}).
+                Utilisez vos indices ci-dessous pour trouver le fût !
+              </p>
             </div>
           ) : activeBeacon ? (
-            <div className="bg-orange-500/15 border border-orange-500/40 rounded-2xl p-4 space-y-1">
-              <p className="text-xs uppercase tracking-wider text-orange-300 font-semibold">
-                🎯 Objectif actuel (Étape {team.current_step + 1} / {team.total_steps})
+            <div className="bg-orange-50 border-2 border-orange-600 rounded-3xl p-5 space-y-2.5 shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black uppercase tracking-wider text-orange-800">
+                  🎯 Objectif • Étape {team.current_step + 1} / {team.total_steps}
+                </span>
+              </div>
+
+              <p className="text-2xl font-black text-slate-950 leading-tight">
+                {activeBeacon.name}
               </p>
-              <p className="text-base font-bold text-white">{activeBeacon.name}</p>
+
               {activeHasCoords ? (
-                <p className="text-xs font-mono text-orange-200">
-                  GPS : {activeBeacon.latitude!.toFixed(5)}, {activeBeacon.longitude!.toFixed(5)}
-                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="inline-flex items-center bg-slate-950 text-white text-lg font-black px-4 py-2 rounded-2xl">
+                    {liveDistanceMeters !== null
+                      ? `📏 À ${formatDistance(liveDistanceMeters)}`
+                      : '📡 Calcul distance GPS...'}
+                  </span>
+                  <span className="text-xs font-mono font-bold text-slate-700">
+                    {activeBeacon.latitude!.toFixed(5)}, {activeBeacon.longitude!.toFixed(5)}
+                  </span>
+                </div>
               ) : (
-                <p className="text-xs text-amber-200">
-                  ⏳ Coordonnées GPS en attente — approche ton téléphone de la puce NFC ou scanne le
-                  QR Code sur place.
+                <p className="text-sm font-bold text-amber-900 bg-amber-100 border border-amber-500 rounded-xl px-3 py-2">
+                  ⏳ Coordonnées GPS en attente — scanne la puce NFC ou le QR Code sur place.
                 </p>
               )}
             </div>
           ) : null}
         </section>
 
-        {/* Carte Interactive */}
-        <section>
-          <div className="flex items-center justify-between mb-2">
-            <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
-              Carte du domaine (San Sicario)
-            </h2>
-            <button
-              type="button"
-              onClick={() => void loadTeamState()}
-              className="text-xs text-blue-400 hover:text-blue-300"
-            >
-              🔄 Actualiser
-            </button>
-          </div>
-          <SkiMap activeBeacon={activeBeacon} validatedBeacons={validatedBeacons} />
+        {/* Carte Interactive + Gros bouton Actualiser */}
+        <section className="space-y-3">
+          <SkiMap
+            activeBeacon={activeBeacon}
+            validatedBeacons={validatedBeacons}
+            onPositionChange={handlePositionChange}
+          />
+
+          <button
+            type="button"
+            disabled={refreshing}
+            onClick={() => void loadTeamState(true)}
+            className="w-full min-h-[56px] bg-white hover:bg-slate-100 active:scale-[0.98] disabled:opacity-60 border-2 border-slate-900 rounded-2xl text-base font-extrabold text-slate-950 shadow-sm transition"
+          >
+            {refreshing ? '⏳ Actualisation...' : '🔄 Actualiser la carte & les indices'}
+          </button>
         </section>
 
         {/* Indices débloqués par étape */}
         <section className="space-y-3">
-          <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
-            Indices débloqués ({unlockedClues.length})
+          <h2 className="text-sm uppercase tracking-wider text-slate-700 font-black">
+            💡 Indices débloqués ({unlockedClues.length})
           </h2>
           {unlockedClues.length === 0 ? (
-            <div className="bg-slate-900/50 border border-slate-800/80 rounded-2xl p-5 text-center text-sm text-slate-400">
+            <div className="bg-white border-2 border-slate-300 rounded-2xl p-5 text-center text-sm font-semibold text-slate-600">
               Scanne ta 1ère balise (puce NFC ou QR Code) pour débloquer l&apos;Indice n°1 et
               révéler la balise suivante !
             </div>
@@ -466,12 +505,12 @@ function HomeContent() {
             unlockedClues.map((clue) => (
               <div
                 key={clue.step_number}
-                className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-1"
+                className="bg-white border-2 border-slate-900 rounded-2xl p-4 space-y-2 shadow-sm"
               >
-                <p className="text-xs font-semibold text-amber-400 uppercase tracking-wider">
+                <span className="inline-block bg-amber-400 text-slate-950 text-xs font-black uppercase px-2.5 py-1 rounded-lg">
                   Indice n°{clue.step_number}
-                </p>
-                <p className="text-sm text-slate-100">{clue.content}</p>
+                </span>
+                <p className="text-base font-bold text-slate-950 leading-snug">{clue.content}</p>
               </div>
             ))
           )}
@@ -480,17 +519,20 @@ function HomeContent() {
         {/* Balises validées */}
         {validatedBeacons.length > 0 && (
           <section className="space-y-2">
-            <h2 className="text-xs uppercase tracking-wider text-slate-400 font-semibold">
-              Balises validées ({validatedBeacons.length})
+            <h2 className="text-sm uppercase tracking-wider text-slate-700 font-black">
+              ✅ Balises validées ({validatedBeacons.length})
             </h2>
-            <div className="bg-slate-900 border border-slate-800 rounded-2xl divide-y divide-slate-800">
+            <div className="bg-white border-2 border-slate-900 rounded-2xl divide-y-2 divide-slate-200">
               {validatedBeacons.map((b) => (
-                <div key={b.id} className="px-4 py-2.5 flex items-center justify-between text-xs">
-                  <span className="text-emerald-300 font-medium">
-                    ✅ Étape {b.step_number} — {b.name}
+                <div
+                  key={b.id}
+                  className="px-4 py-3 flex items-center justify-between text-sm font-bold"
+                >
+                  <span className="text-emerald-800">
+                    Étape {b.step_number} — {b.name}
                   </span>
                   {b.scanned_at && (
-                    <span className="text-slate-500">
+                    <span className="text-xs font-mono text-slate-600">
                       {new Date(b.scanned_at).toLocaleTimeString('fr-FR', {
                         hour: '2-digit',
                         minute: '2-digit',
@@ -507,7 +549,7 @@ function HomeContent() {
           <button
             type="button"
             onClick={handleLogout}
-            className="text-xs text-slate-500 underline hover:text-slate-300"
+            className="min-h-[48px] px-5 text-sm font-bold text-slate-600 underline hover:text-slate-950"
           >
             Changer d&apos;équipe / Déconnexion
           </button>
@@ -522,7 +564,11 @@ function HomeContent() {
 export default function HomePage() {
   return (
     <Suspense
-      fallback={<div className="min-h-screen bg-slate-950 text-white p-6">Chargement...</div>}
+      fallback={
+        <div className="min-h-screen bg-slate-50 text-slate-950 font-bold p-6 flex items-center justify-center">
+          Chargement...
+        </div>
+      }
     >
       <HomeContent />
     </Suspense>

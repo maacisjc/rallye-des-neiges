@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { formatDistance, getDistanceMeters } from '@/lib/distance';
 import type { PublicBeacon, ValidatedBeacon } from '@/lib/types';
 
 const validatedIcon = new L.Icon({
@@ -17,21 +18,22 @@ const validatedIcon = new L.Icon({
 
 const targetIcon = new L.DivIcon({
   className: 'custom-target-marker',
-  html: `<div style="background:#f97316;width:20px;height:20px;border-radius:50%;border:3px solid white;box-shadow:0 0 14px rgba(249,115,22,0.95);"></div>`,
-  iconSize: [20, 20],
-  iconAnchor: [10, 10],
+  html: `<div style="background:#ea580c;width:24px;height:24px;border-radius:50%;border:3px solid #ffffff;box-shadow:0 0 0 3px #0f172a, 0 4px 12px rgba(234,88,12,0.85);"></div>`,
+  iconSize: [24, 24],
+  iconAnchor: [12, 12],
 });
 
 const playerIcon = new L.DivIcon({
   className: 'custom-player-marker',
-  html: `<div style="background:#3b82f6;width:16px;height:16px;border-radius:50%;border:3px solid white;box-shadow:0 0 10px rgba(59,130,246,0.8);"></div>`,
-  iconSize: [16, 16],
-  iconAnchor: [8, 8],
+  html: `<div style="background:#2563eb;width:18px;height:18px;border-radius:50%;border:3px solid #ffffff;box-shadow:0 0 0 2px #0f172a, 0 2px 10px rgba(37,99,235,0.8);"></div>`,
+  iconSize: [18, 18],
+  iconAnchor: [9, 9],
 });
 
 interface SkiMapProps {
   activeBeacon: PublicBeacon | null;
   validatedBeacons: ValidatedBeacon[];
+  onPositionChange?: (pos: [number, number] | null) => void;
 }
 
 function hasCoords<T extends PublicBeacon>(
@@ -49,47 +51,82 @@ function hasCoords<T extends PublicBeacon>(
   );
 }
 
-function MapControls({
+function MapResizer({ isFullscreen }: { isFullscreen: boolean }) {
+  const map = useMap();
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      map.invalidateSize();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [isFullscreen, map]);
+  return null;
+}
+
+function GloveMapControls({
   userPos,
   targetPos,
+  isFullscreen,
+  onToggleFullscreen,
 }: {
   userPos: [number, number] | null;
   targetPos: [number, number] | null;
+  isFullscreen: boolean;
+  onToggleFullscreen: () => void;
 }) {
   const map = useMap();
 
   return (
-    <div className="absolute bottom-4 right-3 z-[1000] flex flex-col gap-1.5">
-      {targetPos && (
+    <>
+      {/* Bouton plein écran en haut à droite */}
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation();
+          onToggleFullscreen();
+        }}
+        className="absolute top-3 right-3 z-[1000] min-h-[48px] px-4 bg-white text-slate-950 text-sm font-extrabold rounded-2xl border-2 border-slate-900 shadow-lg active:scale-95 transition"
+      >
+        {isFullscreen ? '✕ Réduire' : '⛶ Plein écran'}
+      </button>
+
+      {/* Gros boutons tactiles en bas (utilisables avec des gants) */}
+      <div className="absolute bottom-3 left-3 right-3 z-[1000] flex gap-2">
         <button
           type="button"
+          disabled={!userPos}
           onClick={(e) => {
             e.stopPropagation();
-            map.flyTo(targetPos, 15);
+            if (userPos) map.flyTo(userPos, 15);
           }}
-          className="bg-slate-900/90 text-white text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-700 shadow-lg active:scale-95 transition"
+          className="flex-1 min-h-[56px] px-3 bg-slate-950 hover:bg-slate-800 disabled:bg-slate-700/70 disabled:text-slate-300 text-white text-sm font-extrabold rounded-2xl border-2 border-white shadow-xl active:scale-95 transition"
         >
-          🎯 Objectif
+          {userPos ? '📍 Ma position' : '📡 GPS...'}
         </button>
-      )}
-      {userPos && (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            map.flyTo(userPos, 15);
-          }}
-          className="bg-slate-900/90 text-white text-xs font-semibold px-3 py-1.5 rounded-xl border border-slate-700 shadow-lg active:scale-95 transition"
-        >
-          📍 Ma position
-        </button>
-      )}
-    </div>
+
+        {targetPos && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              map.flyTo(targetPos, 15);
+            }}
+            className="flex-1 min-h-[56px] px-3 bg-orange-600 hover:bg-orange-500 text-white text-sm font-extrabold rounded-2xl border-2 border-slate-950 shadow-xl active:scale-95 transition"
+          >
+            🎯 Voir la cible
+          </button>
+        )}
+      </div>
+    </>
   );
 }
 
-export default function SkiMap({ activeBeacon, validatedBeacons }: SkiMapProps) {
+export default function SkiMap({
+  activeBeacon,
+  validatedBeacons,
+  onPositionChange,
+}: SkiMapProps) {
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const sanSicarioCenter: [number, number] = [44.958, 6.803];
 
   const locatedActive = hasCoords(activeBeacon) ? activeBeacon : null;
@@ -98,7 +135,10 @@ export default function SkiMap({ activeBeacon, validatedBeacons }: SkiMapProps) 
   const targetPos: [number, number] | null = locatedActive
     ? [locatedActive.latitude, locatedActive.longitude]
     : locatedValidated.length > 0
-      ? [locatedValidated[locatedValidated.length - 1].latitude, locatedValidated[locatedValidated.length - 1].longitude]
+      ? [
+          locatedValidated[locatedValidated.length - 1].latitude,
+          locatedValidated[locatedValidated.length - 1].longitude,
+        ]
       : null;
 
   const initialCenter: [number, number] = targetPos || sanSicarioCenter;
@@ -106,21 +146,38 @@ export default function SkiMap({ activeBeacon, validatedBeacons }: SkiMapProps) 
   useEffect(() => {
     if (!navigator.geolocation) return;
     const watchId = navigator.geolocation.watchPosition(
-      (pos) => setUserPos([pos.coords.latitude, pos.coords.longitude]),
+      (pos) => {
+        const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+        setUserPos(coords);
+        onPositionChange?.(coords);
+      },
       () => {},
       { enableHighAccuracy: true }
     );
     return () => navigator.geolocation.clearWatch(watchId);
-  }, []);
+  }, [onPositionChange]);
+
+  const distanceMeters =
+    userPos && locatedActive
+      ? getDistanceMeters(userPos[0], userPos[1], locatedActive.latitude, locatedActive.longitude)
+      : null;
 
   return (
-    <div className="relative w-full h-80 rounded-2xl overflow-hidden border border-slate-800 shadow-inner">
+    <div
+      className={
+        isFullscreen
+          ? 'fixed inset-0 z-50 w-screen h-screen bg-white'
+          : 'relative w-full h-[360px] rounded-2xl overflow-hidden border-2 border-slate-900 shadow-lg bg-white'
+      }
+    >
       <MapContainer
         center={initialCenter}
         zoom={14}
         className="w-full h-full z-0"
         zoomControl={false}
       >
+        <MapResizer isFullscreen={isFullscreen} />
+
         <TileLayer
           attribution='&copy; OpenTopoMap'
           url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
@@ -139,13 +196,11 @@ export default function SkiMap({ activeBeacon, validatedBeacons }: SkiMapProps) 
         )}
 
         {locatedValidated.map((b) => (
-          <Marker
-            key={`val-${b.id}`}
-            position={[b.latitude, b.longitude]}
-            icon={validatedIcon}
-          >
+          <Marker key={`val-${b.id}`} position={[b.latitude, b.longitude]} icon={validatedIcon}>
             <Popup>
-              <strong>✅ Étape {b.step_number} : {b.name}</strong>
+              <strong>
+                ✅ Étape {b.step_number} : {b.name}
+              </strong>
             </Popup>
           </Marker>
         ))}
@@ -156,50 +211,45 @@ export default function SkiMap({ activeBeacon, validatedBeacons }: SkiMapProps) 
               center={[locatedActive.latitude, locatedActive.longitude]}
               radius={100}
               pathOptions={{
-                color: '#f97316',
+                color: '#ea580c',
                 fillColor: '#f97316',
-                fillOpacity: 0.2,
-                weight: 2,
+                fillOpacity: 0.22,
+                weight: 3,
               }}
             />
-            <Marker
-              position={[locatedActive.latitude, locatedActive.longitude]}
-              icon={targetIcon}
-            >
+            <Marker position={[locatedActive.latitude, locatedActive.longitude]} icon={targetIcon}>
               <Popup>
-                <strong>🎯 Objectif actuel : {locatedActive.name}</strong>
-                <br />
-                Scanne la puce NFC ou le QR Code sur place !
+                <strong>🎯 Objectif : {locatedActive.name}</strong>
+                {distanceMeters !== null && (
+                  <>
+                    <br />
+                    Distance : {formatDistance(distanceMeters)}
+                  </>
+                )}
               </Popup>
             </Marker>
           </>
         )}
 
-        <MapControls userPos={userPos} targetPos={targetPos} />
+        <GloveMapControls
+          userPos={userPos}
+          targetPos={targetPos}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={() => setIsFullscreen((v) => !v)}
+        />
       </MapContainer>
 
-      {/* Bandeau si la balise active n'a pas encore de coordonnées GPS */}
-      {activeBeacon && !locatedActive && (
-        <div className="absolute top-3 left-3 right-3 z-[1000] bg-slate-950/90 backdrop-blur-sm border border-amber-500/40 rounded-xl px-3 py-2 text-xs text-amber-200 pointer-events-none">
-          🎯 <strong>{activeBeacon.name}</strong> — Coordonnées GPS en attente
+      {/* Badge distance live en haut à gauche */}
+      {distanceMeters !== null && locatedActive && (
+        <div className="absolute top-3 left-3 z-[1000] min-h-[48px] flex items-center bg-slate-950 text-white px-4 py-2 rounded-2xl border-2 border-white shadow-lg text-sm font-extrabold pointer-events-none">
+          📏 {formatDistance(distanceMeters)}
         </div>
       )}
 
-      {/* Légende */}
-      {(locatedActive || locatedValidated.length > 0) && (
-        <div className="absolute bottom-4 left-3 z-[1000] bg-slate-950/85 backdrop-blur-sm border border-slate-800 rounded-xl px-2.5 py-1.5 text-[11px] text-slate-200 space-y-0.5 pointer-events-none">
-          {locatedActive && (
-            <div className="flex items-center gap-1.5">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-orange-500 border border-white" />
-              <span>Balise cible</span>
-            </div>
-          )}
-          {locatedValidated.length > 0 && (
-            <div className="flex items-center gap-1.5">
-              <span className="inline-block w-2.5 h-2.5 rounded-full bg-sky-500 border border-white" />
-              <span>Validée</span>
-            </div>
-          )}
+      {/* Bandeau si la balise active n'a pas encore de coordonnées GPS */}
+      {activeBeacon && !locatedActive && (
+        <div className="absolute top-3 left-3 right-36 z-[1000] bg-amber-100 border-2 border-amber-600 rounded-2xl px-3.5 py-2.5 text-xs font-bold text-slate-950 shadow pointer-events-none">
+          🎯 {activeBeacon.name} — GPS en attente
         </div>
       )}
     </div>

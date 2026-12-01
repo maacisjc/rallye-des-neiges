@@ -186,6 +186,96 @@ BEGIN
 END;
 $$;
 
+-- 5d. Chargement du tableau de bord équipe en une seule RPC
+CREATE OR REPLACE FUNCTION public.get_team_dashboard_state(p_team_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_team RECORD;
+  v_total_steps integer;
+  v_current_step integer;
+  v_active_beacon jsonb := NULL;
+  v_validated_beacons jsonb := '[]'::jsonb;
+  v_unlocked_clues jsonb := '[]'::jsonb;
+BEGIN
+  SELECT id, name, current_step, beacon_order
+  INTO v_team
+  FROM public.teams
+  WHERE id = p_team_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('found', false);
+  END IF;
+
+  v_total_steps := COALESCE(array_length(v_team.beacon_order, 1), 0);
+  v_current_step := LEAST(GREATEST(COALESCE(v_team.current_step, 0), 0), v_total_steps);
+
+  IF v_current_step < v_total_steps THEN
+    SELECT jsonb_build_object(
+      'id', b.id,
+      'name', b.name,
+      'latitude', b.latitude,
+      'longitude', b.longitude
+    )
+    INTO v_active_beacon
+    FROM public.beacons b
+    WHERE b.id = v_team.beacon_order[v_current_step + 1];
+  END IF;
+
+  IF v_current_step > 0 THEN
+    SELECT COALESCE(
+      jsonb_agg(
+        jsonb_build_object(
+          'id', b.id,
+          'name', b.name,
+          'latitude', b.latitude,
+          'longitude', b.longitude,
+          'step_number', u.ord::integer,
+          'scanned_at', s.scanned_at
+        )
+        ORDER BY u.ord ASC
+      ),
+      '[]'::jsonb
+    )
+    INTO v_validated_beacons
+    FROM unnest(v_team.beacon_order[1:v_current_step]) WITH ORDINALITY AS u(bid, ord)
+    JOIN public.beacons b ON b.id = u.bid
+    LEFT JOIN public.scans s ON s.team_id = v_team.id AND s.step_number = u.ord::integer;
+
+    SELECT COALESCE(
+      jsonb_agg(
+        jsonb_build_object(
+          'step_number', c.step_number,
+          'content', c.content
+        )
+        ORDER BY c.step_number ASC
+      ),
+      '[]'::jsonb
+    )
+    INTO v_unlocked_clues
+    FROM public.clues c
+    WHERE c.step_number >= 1 AND c.step_number <= v_current_step;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'found', true,
+    'team', jsonb_build_object(
+      'id', v_team.id,
+      'name', v_team.name,
+      'current_step', v_current_step,
+      'total_steps', v_total_steps
+    ),
+    'activeBeacon', v_active_beacon,
+    'validatedBeacons', v_validated_beacons,
+    'unlockedClues', v_unlocked_clues,
+    'isCompleted', v_total_steps > 0 AND v_current_step >= v_total_steps
+  );
+END;
+$$;
+
 -- 5b. Échange atomique de deux indices
 CREATE OR REPLACE FUNCTION public.swap_clue_steps(p_clue_a uuid, p_clue_b uuid)
 RETURNS void
@@ -249,6 +339,7 @@ GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
 GRANT EXECUTE ON FUNCTION public.validate_beacon_scan(uuid, uuid, timestamptz) TO service_role;
 GRANT EXECUTE ON FUNCTION public.swap_clue_steps(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.assign_team_routes(jsonb) TO service_role;
+GRANT EXECUTE ON FUNCTION public.get_team_dashboard_state(uuid) TO service_role;
 
 ALTER TABLE public.beacons ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clues ENABLE ROW LEVEL SECURITY;
