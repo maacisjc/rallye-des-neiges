@@ -315,7 +315,7 @@ DECLARE
   v_team_id uuid;
   v_order uuid[];
 BEGIN
-  DELETE FROM public.scans;
+  DELETE FROM public.scans WHERE id IS NOT NULL;
 
   FOR v_item IN SELECT * FROM jsonb_array_elements(p_routes)
   LOOP

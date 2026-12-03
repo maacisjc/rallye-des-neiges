@@ -194,8 +194,10 @@ export async function POST(req: Request) {
 
       const { error: rpcErr } = await supabase.rpc('assign_team_routes', { p_routes: updates });
       if (rpcErr) {
-        if (rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') throw rpcErr;
-        // Fallback si la RPC n'est pas encore déployée
+        if (rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883' && rpcErr.code !== '21000') {
+          throw rpcErr;
+        }
+        // Fallback si la RPC n'est pas encore déployée ou bloquée par safeupdate
         await supabase.from('scans').delete().in('team_id', teamIds);
         for (const item of updates) {
           const { error: updErr } = await supabase
