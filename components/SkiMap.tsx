@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -8,9 +8,9 @@ import { formatDistance, getDistanceMeters } from '@/lib/distance';
 import type { PublicBeacon, ValidatedBeacon } from '@/lib/types';
 
 const validatedIcon = new L.Icon({
-  iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-  iconRetinaUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon-2x.png',
-  shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
+  iconUrl: '/leaflet/marker-icon.png',
+  iconRetinaUrl: '/leaflet/marker-icon-2x.png',
+  shadowUrl: '/leaflet/marker-shadow.png',
   iconSize: [25, 41],
   iconAnchor: [12, 41],
   popupAnchor: [1, -34],
@@ -62,14 +62,41 @@ function MapResizer({ isFullscreen }: { isFullscreen: boolean }) {
   return null;
 }
 
+function MapTargetFollower({
+  targetBeacon,
+}: {
+  targetBeacon: (PublicBeacon & { latitude: number; longitude: number }) | null;
+}) {
+  const map = useMap();
+  const lastTargetIdRef = useRef<string | null>(targetBeacon?.id ?? null);
+
+  useEffect(() => {
+    if (!targetBeacon) {
+      lastTargetIdRef.current = null;
+      return;
+    }
+
+    if (lastTargetIdRef.current !== targetBeacon.id) {
+      lastTargetIdRef.current = targetBeacon.id;
+      map.flyTo([targetBeacon.latitude, targetBeacon.longitude], Math.max(map.getZoom(), 14));
+    }
+  }, [map, targetBeacon]);
+
+  return null;
+}
+
 function GloveMapControls({
   userPos,
   targetPos,
+  gpsError,
+  onRetryGps,
   isFullscreen,
   onToggleFullscreen,
 }: {
   userPos: [number, number] | null;
   targetPos: [number, number] | null;
+  gpsError: string | null;
+  onRetryGps: () => void;
   isFullscreen: boolean;
   onToggleFullscreen: () => void;
 }) {
@@ -89,18 +116,38 @@ function GloveMapControls({
         {isFullscreen ? '✕ Réduire' : '⛶ Plein écran'}
       </button>
 
+      {/* Message d'erreur / signal lent GPS */}
+      {gpsError && (
+        <div className="absolute bottom-20 left-3 right-3 z-[1000] bg-red-100 border-2 border-red-600 rounded-2xl px-3.5 py-2.5 text-xs font-bold text-red-950 shadow-lg flex items-center justify-between gap-2">
+          <span>⚠️ {gpsError}</span>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRetryGps();
+            }}
+            className="shrink-0 px-3 py-1.5 bg-red-700 hover:bg-red-800 text-white rounded-xl text-xs font-black"
+          >
+            Réessayer
+          </button>
+        </div>
+      )}
+
       {/* Gros boutons tactiles en bas (utilisables avec des gants) */}
       <div className="absolute bottom-3 left-3 right-3 z-[1000] flex gap-2">
         <button
           type="button"
-          disabled={!userPos}
           onClick={(e) => {
             e.stopPropagation();
-            if (userPos) map.flyTo(userPos, 15);
+            if (userPos) {
+              map.flyTo(userPos, 15);
+            } else {
+              onRetryGps();
+            }
           }}
-          className="flex-1 min-h-[56px] px-3 bg-slate-950 hover:bg-slate-800 disabled:bg-slate-700/70 disabled:text-slate-300 text-white text-sm font-extrabold rounded-2xl border-2 border-white shadow-xl active:scale-95 transition"
+          className="flex-1 min-h-[56px] px-3 bg-slate-950 hover:bg-slate-800 text-white text-sm font-extrabold rounded-2xl border-2 border-white shadow-xl active:scale-95 transition"
         >
-          {userPos ? '📍 Ma position' : '📡 GPS...'}
+          {userPos ? '📍 Ma position' : gpsError ? '🔄 Relancer GPS' : '📡 GPS...'}
         </button>
 
         {targetPos && (
@@ -126,6 +173,8 @@ export default function SkiMap({
   onPositionChange,
 }: SkiMapProps) {
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
+  const [gpsError, setGpsError] = useState<string | null>(null);
+  const [gpsRetryKey, setGpsRetryKey] = useState(0);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const sanSicarioCenter: [number, number] = [44.958, 6.803];
 
@@ -144,18 +193,33 @@ export default function SkiMap({
   const initialCenter: [number, number] = targetPos || sanSicarioCenter;
 
   useEffect(() => {
-    if (!navigator.geolocation) return;
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      queueMicrotask(() => {
+        setGpsError('Géolocalisation indisponible sur cet appareil.');
+      });
+      return;
+    }
+
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
         setUserPos(coords);
+        setGpsError(null);
         onPositionChange?.(coords);
       },
-      () => {},
-      { enableHighAccuracy: true }
+      (err) => {
+        if (err.code === err.PERMISSION_DENIED) {
+          setGpsError('GPS refusé : autorise la localisation dans les réglages.');
+        } else if (err.code === err.TIMEOUT) {
+          setGpsError('Signal GPS lent ou faible sur les pistes.');
+        } else {
+          setGpsError('Position GPS temporairement indisponible.');
+        }
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
     );
     return () => navigator.geolocation.clearWatch(watchId);
-  }, [onPositionChange]);
+  }, [onPositionChange, gpsRetryKey]);
 
   const distanceMeters =
     userPos && locatedActive
@@ -177,6 +241,7 @@ export default function SkiMap({
         zoomControl={false}
       >
         <MapResizer isFullscreen={isFullscreen} />
+        <MapTargetFollower targetBeacon={locatedActive} />
 
         <TileLayer
           attribution='&copy; OpenTopoMap'
@@ -234,6 +299,11 @@ export default function SkiMap({
         <GloveMapControls
           userPos={userPos}
           targetPos={targetPos}
+          gpsError={gpsError}
+          onRetryGps={() => {
+            setGpsError(null);
+            setGpsRetryKey((k) => k + 1);
+          }}
           isFullscreen={isFullscreen}
           onToggleFullscreen={() => setIsFullscreen((v) => !v)}
         />

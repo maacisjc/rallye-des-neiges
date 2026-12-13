@@ -3,13 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev -p 3000 -H 0.0.0.0",
     "build": "next build",
     "start": "next start",
     "lint": "eslint"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.2",
+    "jsqr": "^1.4.0",
     "leaflet": "^1.9.4",
     "next": "16.4.6",
     "qrcode": "^1.5.4",

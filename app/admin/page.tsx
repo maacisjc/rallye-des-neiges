@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import AdminQrModal from '@/components/AdminQrModal';
-import type { AdminBeacon, AdminClue, AdminTeam } from '@/lib/types';
+import type { AdminBeacon, AdminClue, AdminGpsAlert, AdminTeam } from '@/lib/types';
 
 export default function AdminPage() {
   const router = useRouter();
@@ -15,6 +15,7 @@ export default function AdminPage() {
   const [beacons, setBeacons] = useState<AdminBeacon[]>([]);
   const [clues, setClues] = useState<AdminClue[]>([]);
   const [teams, setTeams] = useState<AdminTeam[]>([]);
+  const [gpsAlerts, setGpsAlerts] = useState<AdminGpsAlert[]>([]);
 
   // Bloc 1 : Création & édition GPS des balises
   const [newBeaconName, setNewBeaconName] = useState('');
@@ -32,6 +33,7 @@ export default function AdminPage() {
 
   // Bloc 3 : Génération des parcours & validation manuelle
   const [generatingRoutes, setGeneratingRoutes] = useState(false);
+  const [assigningTeamId, setAssigningTeamId] = useState<string | null>(null);
   const [advancingTeamId, setAdvancingTeamId] = useState<string | null>(null);
 
   const fetchAdminData = useCallback(async () => {
@@ -53,6 +55,7 @@ export default function AdminPage() {
       setBeacons(loadedBeacons);
       setClues(loadedClues);
       setTeams((data.teams || []) as AdminTeam[]);
+      setGpsAlerts((data.gpsAlerts || []) as AdminGpsAlert[]);
 
       const nextGps: Record<string, { lat: string; lng: string }> = {};
       for (const b of loadedBeacons) {
@@ -358,6 +361,34 @@ export default function AdminPage() {
     }
   };
 
+  const handleAssignSingleTeamRoute = async (team: AdminTeam) => {
+    setAssigningTeamId(team.id);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'assign_single_team_route',
+          teamId: team.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error || 'Impossible de générer ce parcours.'}`);
+        return;
+      }
+      setStatusMsg(
+        `🎲 Parcours unique généré pour "${team.name}" (${data.beaconsCount} balises) sans impacter les autres équipes !`
+      );
+      await fetchAdminData();
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors de la génération du parcours.');
+    } finally {
+      setAssigningTeamId(null);
+    }
+  };
+
   const handleAdminLogout = async () => {
     await fetch('/api/admin', {
       method: 'POST',
@@ -416,6 +447,44 @@ export default function AdminPage() {
               ✕
             </button>
           </div>
+        )}
+
+        {gpsAlerts.length > 0 && (
+          <section className="bg-amber-950/40 border border-amber-500/50 rounded-2xl p-5 space-y-3">
+            <div>
+              <h2 className="text-base font-bold text-amber-200">
+                ⚠️ Alertes GPS à vérifier ({gpsAlerts.length})
+              </h2>
+              <p className="text-xs text-amber-200/80">
+                Scans validés sans bloquer le joueur mais signalés (distance &gt; 200 m + précision
+                ou GPS indisponible).
+              </p>
+            </div>
+            <div className="space-y-2">
+              {gpsAlerts.map((alert) => (
+                <div
+                  key={alert.id}
+                  className="bg-slate-950/90 border border-amber-500/30 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs"
+                >
+                  <div>
+                    <span className="font-bold text-white">{alert.team_name}</span>{' '}
+                    <span className="text-slate-400">
+                      • Étape {alert.step_number ?? '?'} ({alert.beacon_name})
+                    </span>
+                    <p className="text-amber-300 font-semibold mt-0.5">
+                      {alert.gps_alert_reason || 'Alerte GPS'}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                    {new Date(alert.scanned_at).toLocaleTimeString('fr-FR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </section>
         )}
 
         {/* BLOC 1 : GESTION DES BALISES */}
@@ -724,6 +793,7 @@ export default function AdminPage() {
                 const activeBeaconName = activeBeaconId
                   ? beacons.find((b) => b.id === activeBeaconId)?.name
                   : undefined;
+                const teamAlerts = gpsAlerts.filter((a) => a.team_id === t.id);
 
                 return (
                   <div
@@ -731,10 +801,23 @@ export default function AdminPage() {
                     className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-sm"
                   >
                     <div>
-                      <span className="font-semibold text-white">{t.name}</span>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="font-semibold text-white">{t.name}</span>
+                        {teamAlerts.length > 0 && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300">
+                            ⚠️ {teamAlerts.length} alerte{teamAlerts.length > 1 ? 's' : ''} GPS
+                          </span>
+                        )}
+                      </div>
                       {activeBeaconName && (
                         <p className="text-xs text-slate-400">
                           Cible actuelle : <span className="text-orange-300">{activeBeaconName}</span>
+                        </p>
+                      )}
+                      {teamAlerts.length > 0 && (
+                        <p className="text-xs text-amber-300/90 mt-0.5">
+                          Dernière alerte : Étape {teamAlerts[0].step_number ?? '?'} —{' '}
+                          {teamAlerts[0].gps_alert_reason}
                         </p>
                       )}
                     </div>
@@ -751,6 +834,19 @@ export default function AdminPage() {
                       >
                         {total === 0 ? 'Parcours non généré' : `${t.current_step} / ${total} balises`}
                       </span>
+
+                      {total === 0 && (
+                        <button
+                          type="button"
+                          disabled={beacons.length === 0 || assigningTeamId === t.id}
+                          onClick={() => void handleAssignSingleTeamRoute(t)}
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-lg text-xs font-bold transition"
+                        >
+                          {assigningTeamId === t.id
+                            ? 'Génération...'
+                            : '🎲 Générer son parcours'}
+                        </button>
+                      )}
 
                       {total > 0 && t.current_step < total && (
                         <button

@@ -13,10 +13,21 @@ type ScanSuccessData = {
   isCompleted: boolean;
 };
 
+type ScanGeoPayload = {
+  latitude: number | null;
+  longitude: number | null;
+  accuracy: number | null;
+  status: 'ok' | 'denied' | 'timeout' | 'unavailable' | 'unsupported';
+};
+
 type OfflineScanItem = {
   token: string;
   scannedAt: string;
+  teamId?: string | null;
+  geo?: ScanGeoPayload;
 };
+
+const ACTIVE_TEAM_STORAGE_KEY = 'rallye_active_team_id';
 
 const CONFETTI_PIECES = [
   { left: '8%', color: '#f97316', delay: '0s' },
@@ -31,12 +42,82 @@ const CONFETTI_PIECES = [
   { left: '90%', color: '#ec4899', delay: '0.16s' },
 ];
 
-function saveOfflineScan(token: string) {
+function getStoredActiveTeamId(): string | null {
+  try {
+    return localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function captureScanGeo(): Promise<ScanGeoPayload> {
+  if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+    return Promise.resolve({
+      latitude: null,
+      longitude: null,
+      accuracy: null,
+      status: 'unsupported',
+    });
+  }
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve({
+        latitude: null,
+        longitude: null,
+        accuracy: null,
+        status: 'timeout',
+      });
+    }, 5000);
+
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({
+          latitude: Number(pos.coords.latitude.toFixed(6)),
+          longitude: Number(pos.coords.longitude.toFixed(6)),
+          accuracy: Number.isFinite(pos.coords.accuracy)
+            ? Math.round(pos.coords.accuracy)
+            : null,
+          status: 'ok',
+        });
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const status =
+          err.code === err.PERMISSION_DENIED
+            ? 'denied'
+            : err.code === err.TIMEOUT
+              ? 'timeout'
+              : 'unavailable';
+        resolve({
+          latitude: null,
+          longitude: null,
+          accuracy: null,
+          status,
+        });
+      },
+      { enableHighAccuracy: true, timeout: 5000, maximumAge: 15000 }
+    );
+  });
+}
+
+function saveOfflineScan(token: string, teamId: string | null, geo?: ScanGeoPayload) {
   try {
     const raw = localStorage.getItem('rallye_offline_scans');
     const queue: OfflineScanItem[] = raw ? JSON.parse(raw) : [];
-    if (!queue.some((item) => item.token === token)) {
-      queue.push({ token, scannedAt: new Date().toISOString() });
+    const exists = queue.some(
+      (item) => item.token === token && (item.teamId ?? null) === (teamId ?? null)
+    );
+    if (!exists) {
+      queue.push({ token, scannedAt: new Date().toISOString(), teamId, geo });
       localStorage.setItem('rallye_offline_scans', JSON.stringify(queue));
     }
   } catch {
@@ -44,12 +125,14 @@ function saveOfflineScan(token: string) {
   }
 }
 
-function removeOfflineScan(token: string) {
+function removeOfflineScan(token: string, teamId: string | null) {
   try {
     const raw = localStorage.getItem('rallye_offline_scans');
     if (!raw) return;
     const queue: OfflineScanItem[] = JSON.parse(raw);
-    const filtered = queue.filter((item) => item.token !== token);
+    const filtered = queue.filter(
+      (item) => !(item.token === token && (!teamId || !item.teamId || item.teamId === teamId))
+    );
     localStorage.setItem('rallye_offline_scans', JSON.stringify(filtered));
   } catch {
     // Ignore
@@ -75,14 +158,18 @@ function ScanProcessor() {
       return;
     }
 
+    const activeTeamId = getStoredActiveTeamId();
     setStatus('validating');
-    setMessage('Vérification de la balise en cours...');
+    setMessage('Vérification GPS et validation de la balise...');
+
+    const geo = await captureScanGeo();
 
     try {
       const res = await fetch('/api/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token }),
+        body: JSON.stringify({ token, geo }),
+        signal: AbortSignal.timeout(8000),
       });
 
       const data = await res.json();
@@ -96,13 +183,13 @@ function ScanProcessor() {
       }
 
       if (!res.ok) {
-        removeOfflineScan(token);
+        removeOfflineScan(token, activeTeamId);
         setStatus('error');
         setMessage(data.error || 'Validation refusée.');
         return;
       }
 
-      removeOfflineScan(token);
+      removeOfflineScan(token, activeTeamId);
       if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
         navigator.vibrate([80, 40, 140]);
       }
@@ -110,7 +197,7 @@ function ScanProcessor() {
       setMessage(`Étape ${data.stepNumber} / ${data.totalSteps} — ${data.beaconName}`);
       setResult(data as ScanSuccessData);
     } catch {
-      saveOfflineScan(token);
+      saveOfflineScan(token, activeTeamId, geo);
       setStatus('offline');
       setMessage(
         'Pas de réseau 4G ! Le scan a été sauvegardé hors-ligne et sera validé automatiquement dès que le réseau revient.'

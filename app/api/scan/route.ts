@@ -1,5 +1,10 @@
 import { NextResponse } from 'next/server';
-import { getAuthenticatedTeamId, getServiceSupabase } from '@/lib/server-supabase';
+import {
+  evaluateScanGps,
+  getAuthenticatedTeamId,
+  getServiceSupabase,
+  isSameOriginRequest,
+} from '@/lib/server-supabase';
 import type { PublicBeacon } from '@/lib/types';
 
 const UUID_REGEX =
@@ -18,7 +23,16 @@ type RpcScanResult = {
   isCompleted?: boolean;
 };
 
+function parseFiniteNumber(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  return null;
+}
+
 export async function POST(req: Request) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
+  }
+
   try {
     // Sécurité anti-IDOR : on identifie l'équipe UNIQUEMENT via le cookie HttpOnly signé HMAC
     const teamId = getAuthenticatedTeamId(req);
@@ -44,6 +58,14 @@ export async function POST(req: Request) {
       ? new Date().toISOString()
       : parsedDate.toISOString();
 
+    const geoInput =
+      body.geo && typeof body.geo === 'object' ? (body.geo as Record<string, unknown>) : null;
+    const scanLat = geoInput ? parseFiniteNumber(geoInput.latitude) : null;
+    const scanLng = geoInput ? parseFiniteNumber(geoInput.longitude) : null;
+    const scanAccuracy = geoInput ? parseFiniteNumber(geoInput.accuracy) : null;
+    const gpsStatus =
+      geoInput && typeof geoInput.status === 'string' ? geoInput.status.slice(0, 32) : null;
+
     const supabase = getServiceSupabase();
 
     // 1. Chemin principal : RPC PostgreSQL atomique (transaction + FOR UPDATE)
@@ -51,6 +73,10 @@ export async function POST(req: Request) {
       p_team_id: teamId,
       p_token: token,
       p_scanned_at: scannedAtIso,
+      p_scan_lat: scanLat,
+      p_scan_lng: scanLng,
+      p_scan_accuracy: scanAccuracy,
+      p_gps_status: gpsStatus,
     });
 
     if (!rpcErr && rpcData) {
@@ -139,6 +165,15 @@ export async function POST(req: Request) {
       );
     }
 
+    const geoEval = evaluateScanGps({
+      beaconLat: typeof beacon.latitude === 'number' ? beacon.latitude : null,
+      beaconLng: typeof beacon.longitude === 'number' ? beacon.longitude : null,
+      scanLat,
+      scanLng,
+      scanAccuracy,
+      gpsStatus,
+    });
+
     const nextStep = currentStep + 1;
 
     const { data: updatedTeam, error: updateErr } = await supabase
@@ -162,9 +197,25 @@ export async function POST(req: Request) {
       beacon_id: beacon.id,
       step_number: nextStep,
       scanned_at: scannedAtIso,
+      scan_latitude: scanLat,
+      scan_longitude: scanLng,
+      scan_accuracy: scanAccuracy,
+      distance_meters: geoEval.distanceMeters,
+      gps_alert: geoEval.gpsAlert,
+      gps_alert_reason: geoEval.gpsAlertReason,
     });
 
-    if (scanInsertErr && scanInsertErr.code !== '23505') {
+    if (scanInsertErr && (scanInsertErr.code === '42703' || scanInsertErr.code === 'PGRST204')) {
+      const { error: legacyErr } = await supabase.from('scans').insert({
+        team_id: team.id,
+        beacon_id: beacon.id,
+        step_number: nextStep,
+        scanned_at: scannedAtIso,
+      });
+      if (legacyErr && legacyErr.code !== '23505') {
+        throw legacyErr;
+      }
+    } else if (scanInsertErr && scanInsertErr.code !== '23505') {
       throw scanInsertErr;
     }
 

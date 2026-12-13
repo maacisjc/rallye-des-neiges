@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
+import QrScannerModal from '@/components/QrScannerModal';
 import { formatDistance, getDistanceMeters } from '@/lib/distance';
 import type { TeamStateResponse } from '@/lib/types';
 
@@ -11,7 +12,16 @@ const SkiMap = dynamic(() => import('@/components/SkiMap'), { ssr: false });
 type OfflineScanItem = {
   token: string;
   scannedAt: string;
+  teamId?: string | null;
+  geo?: {
+    latitude: number | null;
+    longitude: number | null;
+    accuracy: number | null;
+    status: string;
+  };
 };
+
+const ACTIVE_TEAM_STORAGE_KEY = 'rallye_active_team_id';
 
 function HomeContent() {
   const searchParams = useSearchParams();
@@ -29,6 +39,7 @@ function HomeContent() {
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [showQrScanner, setShowQrScanner] = useState(false);
 
   const lastStateJsonRef = useRef<string | null>(null);
   const lastTeamStepRef = useRef<{ id: string; step: number } | null>(null);
@@ -36,6 +47,7 @@ function HomeContent() {
 
   // Accès Admin discret
   const [showAdminForm, setShowAdminForm] = useState(false);
+  const [adminNeedsSetup, setAdminNeedsSetup] = useState(false);
   const [adminPassword, setAdminPassword] = useState('');
   const [adminError, setAdminError] = useState('');
   const [checkingAdmin, setCheckingAdmin] = useState(false);
@@ -59,17 +71,31 @@ function HomeContent() {
       if (showSpinner) setRefreshing(true);
 
       try {
-        const res = await fetch('/api/team/state', { cache: 'no-store' });
+        const res = await fetch('/api/team/state', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(8000),
+        });
         if (!res.ok) {
           if (res.status === 401 || res.status === 404) {
             lastStateJsonRef.current = null;
             lastTeamStepRef.current = null;
+            try {
+              localStorage.removeItem(ACTIVE_TEAM_STORAGE_KEY);
+            } catch {
+              // Ignore storage errors
+            }
             setTeamState(null);
           }
           return;
         }
 
         const data = (await res.json()) as TeamStateResponse;
+        try {
+          localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, data.team.id);
+        } catch {
+          // Ignore storage errors
+        }
+
         const nextJson = JSON.stringify(data);
         if (nextJson === lastStateJsonRef.current) {
           return;
@@ -121,33 +147,63 @@ function HomeContent() {
       return;
     }
 
+    const activeTeamId =
+      lastTeamStepRef.current?.id ?? localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY);
+
+    if (!activeTeamId) {
+      setPendingOfflineCount(queue.filter((item) => !item.teamId).length);
+      return;
+    }
+
     const remaining: OfflineScanItem[] = [];
     let syncedCount = 0;
+    const rejectedMessages: string[] = [];
 
     for (const item of queue) {
+      if (item.teamId && item.teamId !== activeTeamId) {
+        remaining.push(item);
+        continue;
+      }
+
       try {
         const res = await fetch('/api/scan', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: item.token, scannedAt: item.scannedAt }),
+          body: JSON.stringify({
+            token: item.token,
+            scannedAt: item.scannedAt,
+            geo: item.geo,
+          }),
+          signal: AbortSignal.timeout(8000),
         });
         if (res.ok) {
           syncedCount++;
         } else if (res.status >= 500 || res.status === 401) {
-          remaining.push(item);
+          remaining.push({ ...item, teamId: item.teamId ?? activeTeamId });
+        } else {
+          const errData = (await res.json().catch(() => ({}))) as { error?: string };
+          if (errData.error) {
+            rejectedMessages.push(errData.error);
+          }
         }
       } catch {
-        remaining.push(item);
+        remaining.push({ ...item, teamId: item.teamId ?? activeTeamId });
       }
     }
 
     localStorage.setItem('rallye_offline_scans', JSON.stringify(remaining));
-    setPendingOfflineCount(remaining.length);
+    const pendingForTeam = remaining.filter(
+      (item) => !item.teamId || item.teamId === activeTeamId
+    ).length;
+    setPendingOfflineCount(pendingForTeam);
+
     if (syncedCount > 0) {
-      setSyncMsg(`📶 ${syncedCount} scan(s) hors-ligne synchronisé(s) !`);
+      showTemporaryNotice(`📶 ${syncedCount} scan(s) hors-ligne synchronisé(s) !`);
       await loadTeamState();
+    } else if (rejectedMessages.length > 0) {
+      showTemporaryNotice(`⚠️ Scan hors-ligne refusé : ${rejectedMessages[0]}`);
     }
-  }, [loadTeamState]);
+  }, [loadTeamState, showTemporaryNotice]);
 
   useEffect(() => {
     let active = true;
@@ -163,6 +219,7 @@ function HomeContent() {
     };
     const onFocusOrVisible = () => {
       if (!document.hidden) {
+        void syncOfflineScans();
         void loadTeamState({ notifyOnAdvance: Boolean(lastTeamStepRef.current) });
       }
     };
@@ -226,7 +283,12 @@ function HomeContent() {
       }
 
       const redirect = searchParams.get('redirect');
-      if (redirect && redirect.startsWith('/')) {
+      if (
+        redirect &&
+        redirect.startsWith('/') &&
+        !redirect.startsWith('//') &&
+        !redirect.startsWith('/\\')
+      ) {
         router.push(redirect);
         return;
       }
@@ -245,10 +307,29 @@ function HomeContent() {
     await fetch('/api/team/auth', { method: 'DELETE' });
     lastStateJsonRef.current = null;
     lastTeamStepRef.current = null;
+    try {
+      localStorage.removeItem(ACTIVE_TEAM_STORAGE_KEY);
+    } catch {
+      // Ignore storage errors
+    }
     setSyncMsg(null);
     setTeamState(null);
     setTeamName('');
     setPassword('');
+  };
+
+  const openAdminForm = async () => {
+    setShowAdminForm(true);
+    setAdminError('');
+    try {
+      const res = await fetch('/api/admin?status=1', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as { needsSetup?: boolean };
+        setAdminNeedsSetup(Boolean(data.needsSetup));
+      }
+    } catch {
+      // Ignore network errors
+    }
   };
 
   const handleAdminLogin = async (e: React.FormEvent) => {
@@ -260,11 +341,20 @@ function HomeContent() {
       const res = await fetch('/api/admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'login', password: adminPassword }),
+        body: JSON.stringify({
+          action: adminNeedsSetup ? 'setup' : 'login',
+          password: adminPassword,
+        }),
       });
 
       if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
+        const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
+          needsSetup?: boolean;
+        };
+        if (typeof data.needsSetup === 'boolean') {
+          setAdminNeedsSetup(data.needsSetup);
+        }
         setAdminError(data.error || 'Mot de passe admin incorrect.');
         return;
       }
@@ -283,7 +373,7 @@ function HomeContent() {
         <div className="text-center">
           <button
             type="button"
-            onClick={() => setShowAdminForm(true)}
+            onClick={() => void openAdminForm()}
             className="text-xs font-semibold text-slate-500 hover:text-slate-900 py-2 px-4 transition"
           >
             Accès Admin
@@ -293,7 +383,7 @@ function HomeContent() {
         <div className="bg-white border-2 border-slate-900 rounded-2xl p-4 space-y-3 shadow-sm">
           <div className="flex items-center justify-between">
             <h2 className="text-xs font-extrabold uppercase tracking-wider text-slate-700">
-              Accès Admin
+              {adminNeedsSetup ? 'Configuration initiale Admin' : 'Accès Admin'}
             </h2>
             <button
               type="button"
@@ -306,13 +396,24 @@ function HomeContent() {
               ✕
             </button>
           </div>
+          {adminNeedsSetup && (
+            <p className="text-xs font-semibold text-slate-600">
+              Aucun mot de passe admin configuré en environnement : définis le mot de passe
+              organisateur (6 caractères min.).
+            </p>
+          )}
           <form onSubmit={handleAdminLogin} className="flex flex-col sm:flex-row gap-2">
             <input
               type="password"
               required
+              minLength={adminNeedsSetup ? 6 : 1}
               value={adminPassword}
               onChange={(e) => setAdminPassword(e.target.value)}
-              placeholder="Mot de passe admin"
+              placeholder={
+                adminNeedsSetup
+                  ? 'Définir mot de passe admin (6+ car.)'
+                  : 'Mot de passe admin'
+              }
               className="flex-1 min-h-[48px] px-3.5 py-2.5 rounded-xl bg-slate-50 border-2 border-slate-300 text-slate-950 text-base focus:border-blue-600 outline-none"
             />
             <button
@@ -320,7 +421,11 @@ function HomeContent() {
               disabled={checkingAdmin}
               className="min-h-[48px] px-5 py-2.5 bg-slate-950 hover:bg-slate-800 text-white disabled:opacity-50 rounded-xl text-sm font-extrabold transition"
             >
-              {checkingAdmin ? '...' : 'Connexion Admin'}
+              {checkingAdmin
+                ? '...'
+                : adminNeedsSetup
+                  ? 'Créer & Ouvrir'
+                  : 'Connexion Admin'}
             </button>
           </form>
           {adminError && <p className="text-xs font-bold text-red-600">{adminError}</p>}
@@ -543,7 +648,7 @@ function HomeContent() {
           ) : null}
         </section>
 
-        {/* Carte Interactive + Gros bouton Actualiser */}
+        {/* Carte Interactive + Scanner QR intégré + Gros bouton Actualiser */}
         <section className="space-y-3">
           <SkiMap
             activeBeacon={activeBeacon}
@@ -551,10 +656,23 @@ function HomeContent() {
             onPositionChange={handlePositionChange}
           />
 
+          {team.total_steps > 0 && !isCompleted && (
+            <button
+              type="button"
+              onClick={() => setShowQrScanner(true)}
+              className="w-full min-h-[60px] bg-blue-600 hover:bg-blue-700 active:scale-[0.98] border-2 border-slate-950 rounded-2xl text-base font-black text-white shadow-md transition"
+            >
+              📷 Scanner un QR Code de balise
+            </button>
+          )}
+
           <button
             type="button"
             disabled={refreshing}
-            onClick={() => void loadTeamState({ showSpinner: true, notifyOnAdvance: true })}
+            onClick={() => {
+              void syncOfflineScans();
+              void loadTeamState({ showSpinner: true, notifyOnAdvance: true });
+            }}
             className="w-full min-h-[56px] bg-white hover:bg-slate-100 active:scale-[0.98] disabled:opacity-60 border-2 border-slate-900 rounded-2xl text-base font-extrabold text-slate-950 shadow-sm transition"
           >
             {refreshing ? '⏳ Actualisation...' : '🔄 Actualiser la carte & les indices'}
@@ -627,6 +745,15 @@ function HomeContent() {
 
         {AdminAccessSection}
       </main>
+
+      <QrScannerModal
+        open={showQrScanner}
+        onClose={() => setShowQrScanner(false)}
+        onDetectedToken={(token) => {
+          setShowQrScanner(false);
+          router.push(`/scan?token=${encodeURIComponent(token)}`);
+        }}
+      />
     </div>
   );
 }

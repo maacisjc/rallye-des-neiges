@@ -1,27 +1,971 @@
-import { createHmac, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
+import { createHmac, randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
+import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { getDistanceMeters } from '@/lib/distance';
 
 export const TEAM_COOKIE_NAME = 'rallye_team_session';
 export const ADMIN_COOKIE_NAME = 'rallye_admin_session';
 
-export function getServiceSupabase() {
-  return createClient(
-    process.env.NEXT_PUBLIC_SUPABASE_URL!,
-    process.env.SUPABASE_SERVICE_ROLE_KEY!
-  );
+type BeaconRow = {
+  id: string;
+  name: string;
+  token: string;
+  latitude: number | null;
+  longitude: number | null;
+  created_at: string;
+};
+
+type ClueRow = {
+  id: string;
+  step_number: number;
+  content: string;
+  created_at: string;
+};
+
+type TeamRow = {
+  id: string;
+  name: string;
+  password: string;
+  current_step: number;
+  beacon_order: string[];
+  created_at: string;
+};
+
+type ScanRow = {
+  id: string;
+  team_id: string;
+  beacon_id: string | null;
+  step_number: number | null;
+  validated_by_admin: boolean;
+  admin_note: string | null;
+  scanned_at: string;
+  scan_latitude: number | null;
+  scan_longitude: number | null;
+  scan_accuracy: number | null;
+  distance_meters: number | null;
+  gps_alert: boolean;
+  gps_alert_reason: string | null;
+};
+
+type MockTables = {
+  beacons: BeaconRow[];
+  clues: ClueRow[];
+  teams: TeamRow[];
+  scans: ScanRow[];
+};
+
+type TableName = keyof MockTables;
+type GenericRow = Record<string, unknown>;
+
+type QueryError = {
+  code?: string;
+  message: string;
+};
+
+type QueryResult<T = unknown> = {
+  data: T;
+  error: QueryError | null;
+};
+
+type RateLimitEntry = {
+  count: number;
+  resetAt: number;
+};
+
+const globalForServer = globalThis as typeof globalThis & {
+  __rallyeMockDb?: MockTables;
+  __rallyeSessionSecret?: Buffer;
+  __rallyeClaimedAdminHash?: string | null;
+  __rallyeRateLimitMap?: Map<string, RateLimitEntry>;
+};
+
+export function evaluateScanGps(params: {
+  beaconLat: number | null;
+  beaconLng: number | null;
+  scanLat: number | null;
+  scanLng: number | null;
+  scanAccuracy: number | null;
+  gpsStatus: string | null;
+}): {
+  distanceMeters: number | null;
+  gpsAlert: boolean;
+  gpsAlertReason: string | null;
+} {
+  const { beaconLat, beaconLng, scanLat, scanLng, scanAccuracy, gpsStatus } = params;
+
+  if (
+    scanLat === null ||
+    scanLng === null ||
+    Number.isNaN(scanLat) ||
+    Number.isNaN(scanLng)
+  ) {
+    let reason = 'GPS indisponible lors du scan';
+    if (gpsStatus === 'denied') {
+      reason = 'GPS refusé par le joueur';
+    } else if (gpsStatus === 'timeout') {
+      reason = 'GPS trop lent (>5 s)';
+    } else if (gpsStatus === 'unsupported') {
+      reason = 'GPS non supporté sur cet appareil';
+    }
+    return {
+      distanceMeters: null,
+      gpsAlert: true,
+      gpsAlertReason: reason,
+    };
+  }
+
+  if (
+    beaconLat !== null &&
+    beaconLng !== null &&
+    !Number.isNaN(beaconLat) &&
+    !Number.isNaN(beaconLng)
+  ) {
+    const distanceMeters = getDistanceMeters(scanLat, scanLng, beaconLat, beaconLng);
+    const safeAccuracy =
+      scanAccuracy !== null && !Number.isNaN(scanAccuracy) && scanAccuracy > 0
+        ? Math.round(scanAccuracy)
+        : 0;
+    const thresholdMeters = 200 + safeAccuracy;
+
+    if (distanceMeters > thresholdMeters) {
+      return {
+        distanceMeters,
+        gpsAlert: true,
+        gpsAlertReason: `Distance suspecte : ${distanceMeters} m (seuil ${thresholdMeters} m)`,
+      };
+    }
+
+    return {
+      distanceMeters,
+      gpsAlert: false,
+      gpsAlertReason: null,
+    };
+  }
+
+  return {
+    distanceMeters: null,
+    gpsAlert: false,
+    gpsAlertReason: null,
+  };
 }
 
-export function getAdminPassword(): string {
-  return process.env.ADMIN_PASSWORD || process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin2026';
+function createSeededMockDb(): MockTables {
+  const now = new Date();
+  const ts = (offsetMs: number) => new Date(now.getTime() + offsetMs).toISOString();
+
+  const b1: BeaconRow = {
+    id: '11111111-1111-4111-8111-111111111101',
+    name: 'Balise 1 — Front de Neige',
+    token: 'aaaa1111-1111-4111-8111-111111111101',
+    latitude: 44.9582,
+    longitude: 6.8031,
+    created_at: ts(-40000),
+  };
+  const b2: BeaconRow = {
+    id: '11111111-1111-4111-8111-111111111102',
+    name: 'Balise 2 — Télésiège Soleil',
+    token: 'aaaa1111-1111-4111-8111-111111111102',
+    latitude: 44.9615,
+    longitude: 6.8085,
+    created_at: ts(-30000),
+  };
+  const b3: BeaconRow = {
+    id: '11111111-1111-4111-8111-111111111103',
+    name: 'Balise 3 — Sapin Piste Bleue',
+    token: 'aaaa1111-1111-4111-8111-111111111103',
+    latitude: 44.9554,
+    longitude: 6.8062,
+    created_at: ts(-20000),
+  };
+  const b4: BeaconRow = {
+    id: '11111111-1111-4111-8111-111111111104',
+    name: 'Balise 4 — Refuge Panorama',
+    token: 'aaaa1111-1111-4111-8111-111111111104',
+    latitude: 44.9598,
+    longitude: 6.7988,
+    created_at: ts(-10000),
+  };
+
+  const team1Id = '22222222-2222-4222-8222-222222222201';
+
+  return {
+    beacons: [b1, b2, b3, b4],
+    clues: [
+      {
+        id: '33333333-3333-4333-8333-333333333301',
+        step_number: 1,
+        content: 'Premier indice : le fût est caché près d’un chalet en bois face aux pistes.',
+        created_at: ts(-40000),
+      },
+      {
+        id: '33333333-3333-4333-8333-333333333302',
+        step_number: 2,
+        content: 'Deuxième indice : regarde du côté de la terrasse ensoleillée du bas de station.',
+        created_at: ts(-30000),
+      },
+      {
+        id: '33333333-3333-4333-8333-333333333303',
+        step_number: 3,
+        content: 'Troisième indice : le mot de passe du barman commence par "San...".',
+        created_at: ts(-20000),
+      },
+      {
+        id: '33333333-3333-4333-8333-333333333304',
+        step_number: 4,
+        content: 'Indice final : rejoignez le QG CSE sous l’arche d’arrivée !',
+        created_at: ts(-10000),
+      },
+    ],
+    teams: [
+      {
+        id: team1Id,
+        name: 'Les Bronzés',
+        password: hashPassword('ski2026'),
+        current_step: 1,
+        beacon_order: [b1.id, b2.id, b3.id, b4.id],
+        created_at: ts(-50000),
+      },
+    ],
+    scans: [
+      {
+        id: '44444444-4444-4444-8444-444444444401',
+        team_id: team1Id,
+        beacon_id: b1.id,
+        step_number: 1,
+        validated_by_admin: false,
+        admin_note: null,
+        scanned_at: ts(-5000),
+        scan_latitude: 44.9582,
+        scan_longitude: 6.8031,
+        scan_accuracy: 12,
+        distance_meters: 0,
+        gps_alert: false,
+        gps_alert_reason: null,
+      },
+    ],
+  };
+}
+
+function getMockDb(): MockTables {
+  if (!globalForServer.__rallyeMockDb) {
+    globalForServer.__rallyeMockDb = createSeededMockDb();
+  }
+  return globalForServer.__rallyeMockDb;
+}
+
+function projectRow(row: GenericRow, columns?: string): GenericRow {
+  if (!columns || columns.trim() === '*') {
+    return structuredClone(row);
+  }
+  const cols = columns
+    .split(',')
+    .map((c) => c.trim())
+    .filter(Boolean);
+  const out: GenericRow = {};
+  for (const col of cols) {
+    if (col in row) {
+      out[col] = structuredClone(row[col]);
+    }
+  }
+  return out;
+}
+
+class MockQueryBuilder implements PromiseLike<QueryResult> {
+  private readonly table: TableName;
+  private mode: 'select' | 'insert' | 'update' | 'delete' = 'select';
+  private selectCols?: string;
+  private insertPayload: GenericRow[] = [];
+  private updatePatch: GenericRow = {};
+  private filters: Array<(row: GenericRow) => boolean> = [];
+  private orders: Array<{ column: string; ascending: boolean }> = [];
+  private limitCount?: number;
+  private singleMode: 'none' | 'single' | 'maybeSingle' = 'none';
+
+  constructor(table: TableName) {
+    this.table = table;
+  }
+
+  select(columns = '*'): this {
+    this.selectCols = columns;
+    return this;
+  }
+
+  insert(payload: GenericRow | GenericRow[]): this {
+    this.mode = 'insert';
+    this.insertPayload = Array.isArray(payload) ? payload : [payload];
+    return this;
+  }
+
+  update(patch: GenericRow): this {
+    this.mode = 'update';
+    this.updatePatch = patch;
+    return this;
+  }
+
+  delete(): this {
+    this.mode = 'delete';
+    return this;
+  }
+
+  eq(column: string, value: unknown): this {
+    this.filters.push((row) => row[column] === value);
+    return this;
+  }
+
+  ilike(column: string, pattern: string): this {
+    const escaped = pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/%/g, '.*');
+    const regex = new RegExp(`^${escaped}$`, 'i');
+    this.filters.push((row) => typeof row[column] === 'string' && regex.test(row[column] as string));
+    return this;
+  }
+
+  in(column: string, values: unknown[]): this {
+    const set = new Set(values);
+    this.filters.push((row) => set.has(row[column]));
+    return this;
+  }
+
+  order(column: string, opts?: { ascending?: boolean }): this {
+    this.orders.push({ column, ascending: opts?.ascending ?? true });
+    return this;
+  }
+
+  limit(count: number): this {
+    this.limitCount = count;
+    return this;
+  }
+
+  single(): this {
+    this.singleMode = 'single';
+    return this;
+  }
+
+  maybeSingle(): this {
+    this.singleMode = 'maybeSingle';
+    return this;
+  }
+
+  private execute(): QueryResult {
+    const db = getMockDb();
+    const rows = db[this.table] as unknown as GenericRow[];
+
+    try {
+      if (this.mode === 'insert') {
+        const inserted: GenericRow[] = [];
+        for (const item of this.insertPayload) {
+          const nowIso = new Date().toISOString();
+          const newRow: GenericRow = {
+            id: randomUUID(),
+            created_at: nowIso,
+            ...structuredClone(item),
+          };
+          if (this.table === 'beacons' && !newRow.token) {
+            newRow.token = randomUUID();
+          }
+          if (this.table === 'scans') {
+            if (newRow.validated_by_admin === undefined) newRow.validated_by_admin = false;
+            if (newRow.admin_note === undefined) newRow.admin_note = null;
+            if (newRow.scanned_at === undefined) newRow.scanned_at = nowIso;
+            if (newRow.scan_latitude === undefined) newRow.scan_latitude = null;
+            if (newRow.scan_longitude === undefined) newRow.scan_longitude = null;
+            if (newRow.scan_accuracy === undefined) newRow.scan_accuracy = null;
+            if (newRow.distance_meters === undefined) newRow.distance_meters = null;
+            if (newRow.gps_alert === undefined) newRow.gps_alert = false;
+            if (newRow.gps_alert_reason === undefined) newRow.gps_alert_reason = null;
+          }
+          rows.push(newRow);
+          inserted.push(projectRow(newRow, this.selectCols));
+        }
+
+        if (this.singleMode !== 'none') {
+          return { data: inserted[0] ?? null, error: null };
+        }
+        return { data: this.selectCols ? inserted : null, error: null };
+      }
+
+      if (this.mode === 'update') {
+        const matched = rows.filter((r) => this.filters.every((fn) => fn(r)));
+        const updated: GenericRow[] = [];
+        for (const row of matched) {
+          Object.assign(row, structuredClone(this.updatePatch));
+          updated.push(projectRow(row, this.selectCols));
+        }
+        if (this.singleMode === 'single') {
+          if (updated.length === 0) {
+            return { data: null, error: { code: 'PGRST116', message: 'Not found' } };
+          }
+          return { data: updated[0], error: null };
+        }
+        if (this.singleMode === 'maybeSingle') {
+          return { data: updated[0] ?? null, error: null };
+        }
+        return { data: this.selectCols ? updated : null, error: null };
+      }
+
+      if (this.mode === 'delete') {
+        const kept: GenericRow[] = [];
+        const removed: GenericRow[] = [];
+        for (const row of rows) {
+          if (this.filters.every((fn) => fn(row))) {
+            removed.push(row);
+          } else {
+            kept.push(row);
+          }
+        }
+        (db[this.table] as unknown as GenericRow[]) = kept;
+
+        if (this.table === 'teams') {
+          const removedIds = new Set(removed.map((r) => r.id));
+          db.scans = db.scans.filter((s) => !removedIds.has(s.team_id));
+        } else if (this.table === 'beacons') {
+          const removedIds = new Set(removed.map((r) => r.id));
+          db.scans = db.scans.filter((s) => !s.beacon_id || !removedIds.has(s.beacon_id));
+        }
+
+        return { data: null, error: null };
+      }
+
+      // SELECT
+      let result = rows.filter((r) => this.filters.every((fn) => fn(r)));
+
+      if (this.orders.length > 0) {
+        result = [...result].sort((a, b) => {
+          for (const ord of this.orders) {
+            const va = a[ord.column];
+            const vb = b[ord.column];
+            if (va === vb) continue;
+            if (va === null || va === undefined) return ord.ascending ? -1 : 1;
+            if (vb === null || vb === undefined) return ord.ascending ? 1 : -1;
+            const cmp = va < vb ? -1 : 1;
+            return ord.ascending ? cmp : -cmp;
+          }
+          return 0;
+        });
+      }
+
+      if (typeof this.limitCount === 'number') {
+        result = result.slice(0, this.limitCount);
+      }
+
+      const projected = result.map((r) => projectRow(r, this.selectCols));
+      if (this.singleMode === 'single') {
+        if (projected.length === 0) {
+          return { data: null, error: { code: 'PGRST116', message: 'Not found' } };
+        }
+        return { data: projected[0], error: null };
+      }
+      if (this.singleMode === 'maybeSingle') {
+        return { data: projected[0] ?? null, error: null };
+      }
+      return { data: projected, error: null };
+    } catch (err) {
+      return {
+        data: null,
+        error: { message: err instanceof Error ? err.message : 'Mock DB error' },
+      };
+    }
+  }
+
+  then<TResult1 = QueryResult, TResult2 = never>(
+    onfulfilled?: ((value: QueryResult) => TResult1 | PromiseLike<TResult1>) | null,
+    onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null
+  ): Promise<TResult1 | TResult2> {
+    return Promise.resolve(this.execute()).then(onfulfilled, onrejected);
+  }
+}
+
+function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryResult> {
+  const db = getMockDb();
+
+  if (fnName === 'get_team_dashboard_state') {
+    const teamId = String(params.p_team_id || '');
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({ data: { found: false }, error: null });
+    }
+
+    const totalSteps = team.beacon_order.length;
+    const currentStep = Math.min(Math.max(team.current_step, 0), totalSteps);
+    const beaconById = new Map(db.beacons.map((b) => [b.id, b]));
+
+    const activeBeaconRow =
+      currentStep < totalSteps ? beaconById.get(team.beacon_order[currentStep]) ?? null : null;
+    const activeBeacon = activeBeaconRow
+      ? {
+          id: activeBeaconRow.id,
+          name: activeBeaconRow.name,
+          latitude: activeBeaconRow.latitude,
+          longitude: activeBeaconRow.longitude,
+        }
+      : null;
+
+    const scanByStep = new Map(
+      db.scans
+        .filter((s) => s.team_id === team.id && typeof s.step_number === 'number')
+        .map((s) => [s.step_number as number, s.scanned_at])
+    );
+
+    const validatedBeacons = [];
+    for (let i = 0; i < currentStep; i++) {
+      const b = beaconById.get(team.beacon_order[i]);
+      if (b) {
+        validatedBeacons.push({
+          id: b.id,
+          name: b.name,
+          latitude: b.latitude,
+          longitude: b.longitude,
+          step_number: i + 1,
+          scanned_at: scanByStep.get(i + 1),
+        });
+      }
+    }
+
+    const unlockedClues = db.clues
+      .filter((c) => c.step_number >= 1 && c.step_number <= currentStep)
+      .sort((a, b) => a.step_number - b.step_number)
+      .map((c) => ({ step_number: c.step_number, content: c.content }));
+
+    return Promise.resolve({
+      data: {
+        found: true,
+        team: {
+          id: team.id,
+          name: team.name,
+          current_step: currentStep,
+          total_steps: totalSteps,
+        },
+        activeBeacon,
+        validatedBeacons,
+        unlockedClues,
+        isCompleted: totalSteps > 0 && currentStep >= totalSteps,
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'validate_beacon_scan') {
+    const teamId = String(params.p_team_id || '');
+    const token = String(params.p_token || '');
+    const scannedAt = String(params.p_scanned_at || new Date().toISOString());
+    const scanLat =
+      typeof params.p_scan_lat === 'number' && !Number.isNaN(params.p_scan_lat)
+        ? params.p_scan_lat
+        : null;
+    const scanLng =
+      typeof params.p_scan_lng === 'number' && !Number.isNaN(params.p_scan_lng)
+        ? params.p_scan_lng
+        : null;
+    const scanAccuracy =
+      typeof params.p_scan_accuracy === 'number' && !Number.isNaN(params.p_scan_accuracy)
+        ? params.p_scan_accuracy
+        : null;
+    const gpsStatus = typeof params.p_gps_status === 'string' ? params.p_gps_status : null;
+
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({
+        data: {
+          status: 401,
+          requireAuth: true,
+          error: 'Équipe introuvable. Reconnecte-toi à ton équipe.',
+        },
+        error: null,
+      });
+    }
+
+    const beacon = db.beacons.find((b) => b.token === token);
+    if (!beacon) {
+      return Promise.resolve({
+        data: { status: 404, error: 'Balise inconnue ou puce NFC non reconnue.' },
+        error: null,
+      });
+    }
+
+    const orderLen = team.beacon_order.length;
+    if (orderLen === 0) {
+      return Promise.resolve({
+        data: { status: 400, error: "Aucun parcours n'a encore été généré pour ton équipe." },
+        error: null,
+      });
+    }
+
+    if (team.current_step >= orderLen) {
+      return Promise.resolve({
+        data: {
+          status: 409,
+          error: 'Parcours déjà terminé ! Toutes vos balises ont été validées.',
+        },
+        error: null,
+      });
+    }
+
+    const expectedId = team.beacon_order[team.current_step];
+    if (beacon.id !== expectedId) {
+      const alreadyValidated = team.beacon_order.slice(0, team.current_step).includes(beacon.id);
+      return Promise.resolve({
+        data: {
+          status: alreadyValidated ? 409 : 403,
+          error: alreadyValidated
+            ? 'Balise déjà validée ! Cherche ta prochaine balise sur la carte.'
+            : 'Mauvaise balise ! Cette balise ne correspond pas à votre objectif actuel.',
+        },
+        error: null,
+      });
+    }
+
+    const geoEval = evaluateScanGps({
+      beaconLat: beacon.latitude,
+      beaconLng: beacon.longitude,
+      scanLat,
+      scanLng,
+      scanAccuracy,
+      gpsStatus,
+    });
+
+    const nextStep = team.current_step + 1;
+    team.current_step = nextStep;
+    db.scans.push({
+      id: randomUUID(),
+      team_id: team.id,
+      beacon_id: beacon.id,
+      step_number: nextStep,
+      validated_by_admin: false,
+      admin_note: null,
+      scanned_at: scannedAt,
+      scan_latitude: scanLat,
+      scan_longitude: scanLng,
+      scan_accuracy: scanAccuracy,
+      distance_meters: geoEval.distanceMeters,
+      gps_alert: geoEval.gpsAlert,
+      gps_alert_reason: geoEval.gpsAlertReason,
+    });
+
+    const clue = db.clues.find((c) => c.step_number === nextStep)?.content ?? null;
+    const nextBeaconRow =
+      nextStep < orderLen
+        ? db.beacons.find((b) => b.id === team.beacon_order[nextStep]) ?? null
+        : null;
+
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        stepNumber: nextStep,
+        totalSteps: orderLen,
+        beaconName: beacon.name,
+        clue,
+        nextBeacon: nextBeaconRow
+          ? {
+              id: nextBeaconRow.id,
+              name: nextBeaconRow.name,
+              latitude: nextBeaconRow.latitude,
+              longitude: nextBeaconRow.longitude,
+            }
+          : null,
+        isCompleted: nextStep >= orderLen,
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'swap_clue_steps') {
+    const clueA = db.clues.find((c) => c.id === params.p_clue_a);
+    const clueB = db.clues.find((c) => c.id === params.p_clue_b);
+    if (!clueA || !clueB) {
+      return Promise.resolve({ data: null, error: { message: 'Indice introuvable' } });
+    }
+    const tmp = clueA.step_number;
+    clueA.step_number = clueB.step_number;
+    clueB.step_number = tmp;
+    return Promise.resolve({ data: null, error: null });
+  }
+
+  if (fnName === 'assign_team_routes') {
+    const routes = Array.isArray(params.p_routes)
+      ? (params.p_routes as Array<{ teamId: string; beaconOrder: string[] }>)
+      : [];
+    db.scans = [];
+    for (const item of routes) {
+      const team = db.teams.find((t) => t.id === item.teamId);
+      if (team) {
+        team.beacon_order = [...item.beaconOrder];
+        team.current_step = 0;
+      }
+    }
+    return Promise.resolve({ data: null, error: null });
+  }
+
+  if (fnName === 'force_advance_step') {
+    const teamId = String(params.p_team_id || '');
+    const note =
+      typeof params.p_admin_note === 'string' && params.p_admin_note.trim()
+        ? params.p_admin_note.trim()
+        : 'Validation manuelle admin';
+
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({
+        data: { status: 404, error: 'Équipe introuvable.' },
+        error: null,
+      });
+    }
+
+    const orderLen = team.beacon_order.length;
+    if (orderLen === 0) {
+      return Promise.resolve({
+        data: { status: 400, error: 'Aucun parcours attribué à cette équipe.' },
+        error: null,
+      });
+    }
+    if (team.current_step >= orderLen) {
+      return Promise.resolve({
+        data: { status: 409, error: 'Parcours déjà terminé pour cette équipe.' },
+        error: null,
+      });
+    }
+
+    const expectedId = team.beacon_order[team.current_step];
+    const nextStep = team.current_step + 1;
+    const beaconName = db.beacons.find((b) => b.id === expectedId)?.name ?? 'Balise';
+    team.current_step = nextStep;
+
+    db.scans.push({
+      id: randomUUID(),
+      team_id: team.id,
+      beacon_id: expectedId,
+      step_number: nextStep,
+      validated_by_admin: true,
+      admin_note: note,
+      scanned_at: new Date().toISOString(),
+      scan_latitude: null,
+      scan_longitude: null,
+      scan_accuracy: null,
+      distance_meters: null,
+      gps_alert: false,
+      gps_alert_reason: null,
+    });
+
+    const clue = db.clues.find((c) => c.step_number === nextStep)?.content ?? null;
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        teamId: team.id,
+        teamName: team.name,
+        stepNumber: nextStep,
+        totalSteps: orderLen,
+        beaconName,
+        clue,
+        isCompleted: nextStep >= orderLen,
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'delete_beacon_cleanly') {
+    const beaconId = String(params.p_beacon_id || '');
+    const exists = db.beacons.some((b) => b.id === beaconId);
+    if (!exists) {
+      return Promise.resolve({
+        data: { status: 404, error: 'Balise introuvable.' },
+        error: null,
+      });
+    }
+
+    db.scans = db.scans.filter((s) => s.beacon_id !== beaconId);
+
+    for (const team of db.teams) {
+      const removedIndex = team.beacon_order.indexOf(beaconId);
+      if (removedIndex === -1) continue;
+
+      const removedPos = removedIndex + 1;
+      const oldStep = team.current_step;
+      team.beacon_order = team.beacon_order.filter((id) => id !== beaconId);
+
+      if (removedPos <= oldStep) {
+        team.current_step = Math.max(0, oldStep - 1);
+        db.scans = db.scans.filter(
+          (s) => !(s.team_id === team.id && s.step_number === removedPos)
+        );
+        for (const scan of db.scans) {
+          if (scan.team_id === team.id && scan.step_number !== null && scan.step_number > removedPos) {
+            scan.step_number -= 1;
+          }
+        }
+      } else {
+        team.current_step = Math.min(Math.max(oldStep, 0), team.beacon_order.length);
+      }
+    }
+
+    db.beacons = db.beacons.filter((b) => b.id !== beaconId);
+    return Promise.resolve({
+      data: { status: 200, success: true },
+      error: null,
+    });
+  }
+
+  return Promise.resolve({
+    data: null,
+    error: { code: 'PGRST202', message: `Unknown RPC ${fnName}` },
+  });
+}
+
+function createMockSupabaseClient(): SupabaseClient {
+  const client = {
+    from: (table: TableName) => new MockQueryBuilder(table),
+    rpc: (fnName: string, params?: GenericRow) => executeMockRpc(fnName, params),
+  };
+  return client as unknown as SupabaseClient;
+}
+
+export function getServiceSupabase(): SupabaseClient {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (url && serviceKey) {
+    return createClient(url, serviceKey);
+  }
+  return createMockSupabaseClient();
+}
+
+export function getSessionCookieOptions(req: Request, maxAge: number) {
+  const proto = req.headers.get('x-forwarded-proto') || '';
+  const origin = req.headers.get('origin') || '';
+  const referer = req.headers.get('referer') || '';
+  const isHttps =
+    proto.includes('https') ||
+    req.url.startsWith('https://') ||
+    origin.startsWith('https://') ||
+    referer.startsWith('https://');
+
+  return {
+    httpOnly: true,
+    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
+    secure: isHttps,
+    path: '/',
+    maxAge,
+  };
+}
+
+export function isSameOriginRequest(req: Request): boolean {
+  const origin = req.headers.get('origin');
+  const host = req.headers.get('x-forwarded-host') || req.headers.get('host');
+  if (origin && host) {
+    try {
+      return new URL(origin).host === host;
+    } catch {
+      return false;
+    }
+  }
+  const referer = req.headers.get('referer');
+  if (referer && host) {
+    try {
+      return new URL(referer).host === host;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function getClientIp(req: Request): string {
+  const forwarded = req.headers.get('x-forwarded-for');
+  if (forwarded) {
+    const first = forwarded.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  return realIp || 'unknown';
+}
+
+function getRateLimitStore(): Map<string, RateLimitEntry> {
+  if (!globalForServer.__rallyeRateLimitMap) {
+    globalForServer.__rallyeRateLimitMap = new Map<string, RateLimitEntry>();
+  }
+  return globalForServer.__rallyeRateLimitMap;
+}
+
+export function checkLoginRateLimit(
+  key: string,
+  maxAttempts = 8,
+  windowMs = 5 * 60 * 1000
+): { allowed: boolean; retryAfterSec: number } {
+  const store = getRateLimitStore();
+  const now = Date.now();
+
+  if (store.size > 5000) {
+    for (const [k, entry] of store.entries()) {
+      if (now >= entry.resetAt) store.delete(k);
+    }
+  }
+
+  const current = store.get(key);
+  if (!current || now >= current.resetAt) {
+    store.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  if (current.count >= maxAttempts) {
+    return {
+      allowed: false,
+      retryAfterSec: Math.max(1, Math.ceil((current.resetAt - now) / 1000)),
+    };
+  }
+
+  current.count += 1;
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+export function resetLoginRateLimit(key: string): void {
+  getRateLimitStore().delete(key);
+}
+
+function getConfiguredAdminPassword(): string | null {
+  const envPass = process.env.ADMIN_PASSWORD?.trim();
+  return envPass ? envPass : null;
+}
+
+export function getAdminAuthStatus(): { configuredByEnv: boolean; needsSetup: boolean } {
+  const configuredByEnv = Boolean(getConfiguredAdminPassword());
+  const hasClaimed = Boolean(globalForServer.__rallyeClaimedAdminHash);
+  return {
+    configuredByEnv,
+    needsSetup: !configuredByEnv && !hasClaimed,
+  };
+}
+
+export function claimInitialAdminPassword(password: string): boolean {
+  if (getConfiguredAdminPassword() || globalForServer.__rallyeClaimedAdminHash) {
+    return false;
+  }
+  globalForServer.__rallyeClaimedAdminHash = hashPassword(password);
+  return true;
+}
+
+export function verifyAdminPassword(password: string): boolean {
+  if (!password) return false;
+  const envPass = getConfiguredAdminPassword();
+  if (envPass) {
+    return safeEqualStrings(password, envPass);
+  }
+  const claimedHash = globalForServer.__rallyeClaimedAdminHash;
+  if (claimedHash) {
+    return verifyPassword(password, claimedHash);
+  }
+  return false;
 }
 
 function getSessionSecret(): Buffer {
-  const custom = process.env.SESSION_SECRET;
+  const custom = process.env.SESSION_SECRET?.trim();
   if (custom) {
     return createHmac('sha256', custom).update('rallye-des-neiges').digest();
   }
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || 'dev-fallback-key';
-  return createHmac('sha256', key).update('rallye-des-neiges-session').digest();
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  if (serviceKey) {
+    return createHmac('sha256', serviceKey).update('rallye-des-neiges-session').digest();
+  }
+  if (!globalForServer.__rallyeSessionSecret) {
+    globalForServer.__rallyeSessionSecret = randomBytes(32);
+  }
+  return globalForServer.__rallyeSessionSecret;
 }
 
 export function safeEqualStrings(a: string, b: string): boolean {
@@ -86,7 +1030,7 @@ export function isAdminAuthorized(req: Request): boolean {
   if (payload && payload.role === 'admin') return true;
 
   const provided = req.headers.get('x-admin-password');
-  return Boolean(provided && safeEqualStrings(provided, getAdminPassword()));
+  return Boolean(provided && verifyAdminPassword(provided));
 }
 
 export function hashPassword(password: string): string {

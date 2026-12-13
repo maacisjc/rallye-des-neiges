@@ -1,23 +1,30 @@
 import { NextResponse } from 'next/server';
 import {
   TEAM_COOKIE_NAME,
+  checkLoginRateLimit,
   createTeamSessionToken,
+  getClientIp,
   getServiceSupabase,
+  getSessionCookieOptions,
   hashPassword,
+  isSameOriginRequest,
+  resetLoginRateLimit,
   verifyPassword,
 } from '@/lib/server-supabase';
 
-function setSessionCookie(res: NextResponse, teamId: string) {
-  res.cookies.set(TEAM_COOKIE_NAME, createTeamSessionToken(teamId), {
-    httpOnly: true,
-    sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
-    path: '/',
-    maxAge: 60 * 60 * 24 * 7,
-  });
+function setSessionCookie(req: Request, res: NextResponse, teamId: string) {
+  res.cookies.set(
+    TEAM_COOKIE_NAME,
+    createTeamSessionToken(teamId),
+    getSessionCookieOptions(req, 60 * 60 * 24 * 7)
+  );
 }
 
 export async function POST(req: Request) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
+  }
+
   try {
     const body = await req.json();
     const mode = body.mode === 'register' ? 'register' : 'login';
@@ -42,6 +49,24 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: 'Mot de passe invalide.' },
         { status: 400 }
+      );
+    }
+
+    const ip = getClientIp(req);
+    const ipLimit = checkLoginRateLimit(`team-ip:${ip}`, 25, 5 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Trop de tentatives. Réessaie dans quelques minutes.' },
+        { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } }
+      );
+    }
+
+    const accountRateKey = `team:${ip}:${name.toLowerCase()}`;
+    const accountLimit = checkLoginRateLimit(accountRateKey, 10, 5 * 60 * 1000);
+    if (!accountLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Trop de tentatives pour cette équipe. Réessaie plus tard.' },
+        { status: 429, headers: { 'Retry-After': String(accountLimit.retryAfterSec) } }
       );
     }
 
@@ -85,8 +110,9 @@ export async function POST(req: Request) {
         );
       }
 
+      resetLoginRateLimit(accountRateKey);
       const res = NextResponse.json({ team: created }, { status: 201 });
-      setSessionCookie(res, created.id);
+      setSessionCookie(req, res, created.id);
       return res;
     }
 
@@ -104,15 +130,19 @@ export async function POST(req: Request) {
       );
     }
 
+    resetLoginRateLimit(accountRateKey);
     const res = NextResponse.json({ team: { id: team.id, name: team.name } });
-    setSessionCookie(res, team.id);
+    setSessionCookie(req, res, team.id);
     return res;
   } catch {
     return NextResponse.json({ error: 'Erreur serveur lors de la connexion.' }, { status: 500 });
   }
 }
 
-export async function DELETE() {
+export async function DELETE(req: Request) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
+  }
   const res = NextResponse.json({ success: true });
   res.cookies.delete(TEAM_COOKIE_NAME);
   return res;

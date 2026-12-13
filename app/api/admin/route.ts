@@ -1,12 +1,19 @@
 import { NextResponse } from 'next/server';
 import {
   ADMIN_COOKIE_NAME,
+  checkLoginRateLimit,
+  claimInitialAdminPassword,
   createAdminSessionToken,
-  getAdminPassword,
+  getAdminAuthStatus,
+  getClientIp,
   getServiceSupabase,
+  getSessionCookieOptions,
   isAdminAuthorized,
-  safeEqualStrings,
+  isSameOriginRequest,
+  resetLoginRateLimit,
+  verifyAdminPassword,
 } from '@/lib/server-supabase';
+import type { AdminGpsAlert } from '@/lib/types';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -21,8 +28,16 @@ function shuffleArray<T>(items: T[]): T[] {
 }
 
 export async function GET(req: Request) {
+  const { searchParams } = new URL(req.url);
+  if (searchParams.get('status') === '1') {
+    return NextResponse.json(getAdminAuthStatus());
+  }
+
   if (!isAdminAuthorized(req)) {
-    return NextResponse.json({ error: 'Mot de passe admin invalide.' }, { status: 401 });
+    return NextResponse.json(
+      { error: 'Mot de passe admin invalide.', ...getAdminAuthStatus() },
+      { status: 401 }
+    );
   }
 
   try {
@@ -32,6 +47,7 @@ export async function GET(req: Request) {
       { data: beacons, error: bErr },
       { data: clues, error: cErr },
       { data: teams, error: tErr },
+      { data: alertScans, error: aErr },
     ] = await Promise.all([
       supabase
         .from('beacons')
@@ -46,16 +62,49 @@ export async function GET(req: Request) {
         .select('id, name, current_step, beacon_order, created_at')
         .order('current_step', { ascending: false })
         .order('name', { ascending: true }),
+      supabase
+        .from('scans')
+        .select(
+          'id, team_id, beacon_id, step_number, scanned_at, distance_meters, scan_accuracy, gps_alert_reason'
+        )
+        .eq('gps_alert', true)
+        .order('scanned_at', { ascending: false }),
     ]);
 
     if (bErr) throw bErr;
     if (cErr) throw cErr;
     if (tErr) throw tErr;
+    if (aErr && aErr.code !== '42703' && aErr.code !== 'PGRST204') {
+      throw aErr;
+    }
+
+    const teamNameMap = new Map<string, string>(
+      (teams || []).map((t) => [t.id as string, t.name as string])
+    );
+    const beaconNameMap = new Map<string, string>(
+      (beacons || []).map((b) => [b.id as string, b.name as string])
+    );
+
+    const gpsAlerts: AdminGpsAlert[] = (alertScans || []).map((s) => ({
+      id: s.id as string,
+      team_id: s.team_id as string,
+      team_name: teamNameMap.get(s.team_id as string) || 'Équipe',
+      beacon_id: (s.beacon_id as string | null) ?? null,
+      beacon_name: s.beacon_id
+        ? beaconNameMap.get(s.beacon_id as string) || 'Balise'
+        : 'Balise',
+      step_number: (s.step_number as number | null) ?? null,
+      scanned_at: s.scanned_at as string,
+      distance_meters: (s.distance_meters as number | null) ?? null,
+      scan_accuracy: (s.scan_accuracy as number | null) ?? null,
+      gps_alert_reason: (s.gps_alert_reason as string | null) ?? null,
+    }));
 
     return NextResponse.json({
       beacons: beacons || [],
       clues: clues || [],
       teams: teams || [],
+      gpsAlerts,
     });
   } catch {
     return NextResponse.json(
@@ -66,23 +115,80 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
+  }
+
   try {
     const body = await req.json();
 
+    // Configuration initiale si ADMIN_PASSWORD n'est pas encore défini dans l'environnement
+    if (body.action === 'setup') {
+      const ip = getClientIp(req);
+      const limit = checkLoginRateLimit(`admin:${ip}`, 8, 5 * 60 * 1000);
+      if (!limit.allowed) {
+        return NextResponse.json(
+          { error: 'Trop de tentatives. Réessaie dans quelques minutes.' },
+          { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } }
+        );
+      }
+
+      const password = typeof body.password === 'string' ? body.password.trim() : '';
+      if (password.length < 6) {
+        return NextResponse.json(
+          { error: 'Le mot de passe admin doit contenir au moins 6 caractères.' },
+          { status: 400 }
+        );
+      }
+
+      if (!claimInitialAdminPassword(password)) {
+        return NextResponse.json(
+          { error: 'Le mot de passe admin est déjà configuré.' },
+          { status: 409 }
+        );
+      }
+
+      resetLoginRateLimit(`admin:${ip}`);
+      const res = NextResponse.json({ ok: true });
+      res.cookies.set(
+        ADMIN_COOKIE_NAME,
+        createAdminSessionToken(),
+        getSessionCookieOptions(req, 60 * 60 * 24)
+      );
+      return res;
+    }
+
     // Connexion Admin : vérifie le mot de passe côté serveur et pose un cookie HttpOnly signé
     if (body.action === 'login') {
+      const ip = getClientIp(req);
+      const limit = checkLoginRateLimit(`admin:${ip}`, 8, 5 * 60 * 1000);
+      if (!limit.allowed) {
+        return NextResponse.json(
+          { error: 'Trop de tentatives admin. Réessaie dans quelques minutes.' },
+          { status: 429, headers: { 'Retry-After': String(limit.retryAfterSec) } }
+        );
+      }
+
+      const authStatus = getAdminAuthStatus();
+      if (authStatus.needsSetup) {
+        return NextResponse.json(
+          { error: 'Mot de passe admin non configuré.', needsSetup: true },
+          { status: 401 }
+        );
+      }
+
       const password = typeof body.password === 'string' ? body.password : '';
-      if (!password || !safeEqualStrings(password, getAdminPassword())) {
+      if (!verifyAdminPassword(password)) {
         return NextResponse.json({ error: 'Mot de passe admin incorrect.' }, { status: 401 });
       }
+
+      resetLoginRateLimit(`admin:${ip}`);
       const res = NextResponse.json({ ok: true });
-      res.cookies.set(ADMIN_COOKIE_NAME, createAdminSessionToken(), {
-        httpOnly: true,
-        sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
-        path: '/',
-        maxAge: 60 * 60 * 24,
-      });
+      res.cookies.set(
+        ADMIN_COOKIE_NAME,
+        createAdminSessionToken(),
+        getSessionCookieOptions(req, 60 * 60 * 24)
+      );
       return res;
     }
 
@@ -212,6 +318,81 @@ export async function POST(req: Request) {
         success: true,
         teamsCount: teamIds.length,
         beaconsCount: beaconIds.length,
+      });
+    }
+
+    if (body.action === 'assign_single_team_route') {
+      const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+      if (!teamId || !UUID_REGEX.test(teamId)) {
+        return NextResponse.json({ error: "ID d'équipe invalide." }, { status: 400 });
+      }
+
+      const [
+        { data: targetTeam, error: targetErr },
+        { data: beacons, error: bErr },
+        { data: allTeams, error: allTeamsErr },
+      ] = await Promise.all([
+        supabase
+          .from('teams')
+          .select('id, name, beacon_order')
+          .eq('id', teamId)
+          .maybeSingle(),
+        supabase.from('beacons').select('id'),
+        supabase.from('teams').select('id, beacon_order'),
+      ]);
+
+      if (targetErr) throw targetErr;
+      if (bErr) throw bErr;
+      if (allTeamsErr) throw allTeamsErr;
+
+      if (!targetTeam) {
+        return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+      }
+
+      const existingOrder = Array.isArray(targetTeam.beacon_order)
+        ? (targetTeam.beacon_order as string[])
+        : [];
+      if (existingOrder.length > 0) {
+        return NextResponse.json(
+          { error: 'Cette équipe possède déjà un parcours.' },
+          { status: 409 }
+        );
+      }
+
+      const beaconIds = (beacons || []).map((b) => b.id as string);
+      if (beaconIds.length === 0) {
+        return NextResponse.json(
+          { error: 'Ajoute au moins une balise avant de générer un parcours.' },
+          { status: 400 }
+        );
+      }
+
+      const startCounts = new Map<string, number>(beaconIds.map((id) => [id, 0]));
+      for (const t of allTeams || []) {
+        const ord = Array.isArray(t.beacon_order) ? (t.beacon_order as string[]) : [];
+        if (ord.length > 0 && startCounts.has(ord[0])) {
+          startCounts.set(ord[0], (startCounts.get(ord[0]) ?? 0) + 1);
+        }
+      }
+
+      const minCount = Math.min(...startCounts.values());
+      const leastUsedStarts = beaconIds.filter((id) => (startCounts.get(id) ?? 0) === minCount);
+      const startBeacon = shuffleArray(leastUsedStarts)[0];
+      const remaining = shuffleArray(beaconIds.filter((id) => id !== startBeacon));
+      const beaconOrder = [startBeacon, ...remaining];
+
+      const { error: updErr } = await supabase
+        .from('teams')
+        .update({ beacon_order: beaconOrder, current_step: 0 })
+        .eq('id', targetTeam.id);
+
+      if (updErr) throw updErr;
+
+      return NextResponse.json({
+        success: true,
+        teamId: targetTeam.id,
+        teamName: targetTeam.name,
+        beaconsCount: beaconOrder.length,
       });
     }
 
@@ -359,6 +540,9 @@ export async function POST(req: Request) {
 }
 
 export async function PATCH(req: Request) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
+  }
   if (!isAdminAuthorized(req)) {
     return NextResponse.json({ error: 'Session admin requise.' }, { status: 401 });
   }
@@ -460,6 +644,9 @@ export async function PATCH(req: Request) {
 }
 
 export async function DELETE(req: Request) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
+  }
   if (!isAdminAuthorized(req)) {
     return NextResponse.json({ error: 'Session admin requise.' }, { status: 401 });
   }
@@ -476,22 +663,69 @@ export async function DELETE(req: Request) {
     const supabase = getServiceSupabase();
 
     if (type === 'beacon') {
-      const { error } = await supabase.from('beacons').delete().eq('id', id);
-      if (error) throw error;
+      if (!UUID_REGEX.test(id)) {
+        return NextResponse.json({ error: 'ID de balise invalide.' }, { status: 400 });
+      }
 
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('delete_beacon_cleanly', {
+        p_beacon_id: id,
+      });
+
+      if (!rpcErr && rpcData) {
+        const result = rpcData as { status?: number; error?: string };
+        if (result.status && result.status !== 200) {
+          return NextResponse.json(
+            { error: result.error || 'Suppression impossible.' },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json({ success: true });
+      }
+
+      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+        throw rpcErr;
+      }
+
+      // Fallback si la RPC delete_beacon_cleanly n'est pas encore déployée
       const { data: teams } = await supabase
         .from('teams')
         .select('id, current_step, beacon_order');
+
+      const { error } = await supabase.from('beacons').delete().eq('id', id);
+      if (error) throw error;
 
       for (const t of teams || []) {
         const order = (t.beacon_order as string[]) || [];
         const removedIndex = order.indexOf(id);
         if (removedIndex !== -1) {
+          const removedPos = removedIndex + 1;
+          const oldStep = Number(t.current_step || 0);
           const nextOrder = order.filter((bid) => bid !== id);
           const nextStep =
-            removedIndex < Number(t.current_step || 0)
-              ? Math.max(0, Number(t.current_step) - 1)
-              : Math.min(Number(t.current_step || 0), nextOrder.length);
+            removedPos <= oldStep
+              ? Math.max(0, oldStep - 1)
+              : Math.min(Math.max(oldStep, 0), nextOrder.length);
+
+          if (removedPos <= oldStep) {
+            const { data: teamScans } = await supabase
+              .from('scans')
+              .select('id, step_number')
+              .eq('team_id', t.id)
+              .order('step_number', { ascending: true });
+
+            for (const s of teamScans || []) {
+              const sStep = Number(s.step_number || 0);
+              if (sStep === removedPos) {
+                await supabase.from('scans').delete().eq('id', s.id);
+              } else if (sStep > removedPos) {
+                await supabase
+                  .from('scans')
+                  .update({ step_number: sStep - 1 })
+                  .eq('id', s.id);
+              }
+            }
+          }
+
           await supabase
             .from('teams')
             .update({ beacon_order: nextOrder, current_step: nextStep })

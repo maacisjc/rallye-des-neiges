@@ -71,7 +71,13 @@ ALTER TABLE public.scans
   ADD COLUMN IF NOT EXISTS beacon_id uuid REFERENCES public.beacons(id) ON DELETE CASCADE,
   ADD COLUMN IF NOT EXISTS step_number integer,
   ADD COLUMN IF NOT EXISTS validated_by_admin boolean NOT NULL DEFAULT false,
-  ADD COLUMN IF NOT EXISTS admin_note text NULL;
+  ADD COLUMN IF NOT EXISTS admin_note text NULL,
+  ADD COLUMN IF NOT EXISTS scan_latitude double precision NULL,
+  ADD COLUMN IF NOT EXISTS scan_longitude double precision NULL,
+  ADD COLUMN IF NOT EXISTS scan_accuracy double precision NULL,
+  ADD COLUMN IF NOT EXISTS distance_meters integer NULL,
+  ADD COLUMN IF NOT EXISTS gps_alert boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS gps_alert_reason text NULL;
 
 DO $$
 BEGIN
@@ -93,11 +99,17 @@ CREATE UNIQUE INDEX IF NOT EXISTS scans_team_beacon_uidx
 
 -- 5. Fonctions RPC transactionnelles (exécutables uniquement par service_role)
 
--- 5a. Validation atomique d'un scan (verrouillage ligne équipe + update + insert scan + indice + balise suivante)
+-- 5a. Validation atomique d'un scan (verrouillage ligne équipe + update + insert scan + alerte GPS + indice + balise suivante)
+DROP FUNCTION IF EXISTS public.validate_beacon_scan(uuid, uuid, timestamptz);
+
 CREATE OR REPLACE FUNCTION public.validate_beacon_scan(
   p_team_id uuid,
   p_token uuid,
-  p_scanned_at timestamptz DEFAULT now()
+  p_scanned_at timestamptz DEFAULT now(),
+  p_scan_lat double precision DEFAULT NULL,
+  p_scan_lng double precision DEFAULT NULL,
+  p_scan_accuracy double precision DEFAULT NULL,
+  p_gps_status text DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql
@@ -112,6 +124,14 @@ DECLARE
   v_next_step integer;
   v_clue text;
   v_next_beacon jsonb := NULL;
+  v_dlat double precision;
+  v_dlon double precision;
+  v_a double precision;
+  v_c double precision;
+  v_distance_meters integer := NULL;
+  v_threshold_meters integer := 200;
+  v_gps_alert boolean := false;
+  v_gps_alert_reason text := NULL;
 BEGIN
   SELECT id, name, current_step, beacon_order
   INTO v_team
@@ -151,14 +171,60 @@ BEGIN
     RETURN jsonb_build_object('status', 403, 'error', 'Mauvaise balise ! Cette balise ne correspond pas à votre objectif actuel.');
   END IF;
 
+  -- Contrôle GPS non bloquant : alerte si GPS indisponible ou distance > 200 m + accuracy
+  IF p_scan_lat IS NULL OR p_scan_lng IS NULL THEN
+    v_gps_alert := true;
+    v_gps_alert_reason := CASE p_gps_status
+      WHEN 'denied' THEN 'GPS refusé par le joueur'
+      WHEN 'timeout' THEN 'GPS trop lent (>5 s)'
+      WHEN 'unsupported' THEN 'GPS non supporté sur cet appareil'
+      ELSE 'GPS indisponible lors du scan'
+    END;
+  ELSIF v_beacon.latitude IS NOT NULL AND v_beacon.longitude IS NOT NULL THEN
+    v_dlat := radians(p_scan_lat - v_beacon.latitude);
+    v_dlon := radians(p_scan_lng - v_beacon.longitude);
+    v_a := power(sin(v_dlat / 2), 2)
+      + cos(radians(v_beacon.latitude)) * cos(radians(p_scan_lat)) * power(sin(v_dlon / 2), 2);
+    v_c := 2 * atan2(sqrt(v_a), sqrt(GREATEST(0, 1 - v_a)));
+    v_distance_meters := round(6371000 * v_c)::integer;
+    v_threshold_meters := 200 + GREATEST(0, COALESCE(round(p_scan_accuracy)::integer, 0));
+
+    IF v_distance_meters > v_threshold_meters THEN
+      v_gps_alert := true;
+      v_gps_alert_reason := format('Distance suspecte : %s m (seuil %s m)', v_distance_meters, v_threshold_meters);
+    END IF;
+  END IF;
+
   v_next_step := v_team.current_step + 1;
 
   UPDATE public.teams
   SET current_step = v_next_step
   WHERE id = v_team.id;
 
-  INSERT INTO public.scans (team_id, beacon_id, step_number, scanned_at)
-  VALUES (v_team.id, v_beacon.id, v_next_step, COALESCE(p_scanned_at, now()))
+  INSERT INTO public.scans (
+    team_id,
+    beacon_id,
+    step_number,
+    scanned_at,
+    scan_latitude,
+    scan_longitude,
+    scan_accuracy,
+    distance_meters,
+    gps_alert,
+    gps_alert_reason
+  )
+  VALUES (
+    v_team.id,
+    v_beacon.id,
+    v_next_step,
+    COALESCE(p_scanned_at, now()),
+    p_scan_lat,
+    p_scan_lng,
+    p_scan_accuracy,
+    v_distance_meters,
+    v_gps_alert,
+    v_gps_alert_reason
+  )
   ON CONFLICT DO NOTHING;
 
   SELECT content INTO v_clue
@@ -415,6 +481,74 @@ BEGIN
 END;
 $$;
 
+-- 5f. Suppression propre d'une balise (réaligne beacon_order, current_step et step_number des scans)
+CREATE OR REPLACE FUNCTION public.delete_beacon_cleanly(p_beacon_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_team RECORD;
+  v_old_order uuid[];
+  v_old_step integer;
+  v_removed_pos integer;
+  v_next_order uuid[];
+  v_next_len integer;
+  v_next_step integer;
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.beacons WHERE id = p_beacon_id) THEN
+    RETURN jsonb_build_object('status', 404, 'error', 'Balise introuvable.');
+  END IF;
+
+  DELETE FROM public.scans
+  WHERE beacon_id = p_beacon_id;
+
+  FOR v_team IN
+    SELECT id, current_step, beacon_order
+    FROM public.teams
+    WHERE p_beacon_id = ANY(beacon_order)
+    FOR UPDATE
+  LOOP
+    v_old_order := COALESCE(v_team.beacon_order, '{}'::uuid[]);
+    v_old_step := COALESCE(v_team.current_step, 0);
+    v_removed_pos := array_position(v_old_order, p_beacon_id);
+    v_next_order := array_remove(v_old_order, p_beacon_id);
+    v_next_len := COALESCE(array_length(v_next_order, 1), 0);
+
+    IF v_removed_pos IS NOT NULL AND v_removed_pos <= v_old_step THEN
+      v_next_step := GREATEST(0, v_old_step - 1);
+
+      DELETE FROM public.scans
+      WHERE team_id = v_team.id
+        AND step_number = v_removed_pos;
+
+      UPDATE public.scans
+      SET step_number = -(step_number - 1)
+      WHERE team_id = v_team.id
+        AND step_number > v_removed_pos;
+
+      UPDATE public.scans
+      SET step_number = -step_number
+      WHERE team_id = v_team.id
+        AND step_number < 0;
+    ELSE
+      v_next_step := LEAST(GREATEST(v_old_step, 0), v_next_len);
+    END IF;
+
+    UPDATE public.teams
+    SET beacon_order = v_next_order,
+        current_step = v_next_step
+    WHERE id = v_team.id;
+  END LOOP;
+
+  DELETE FROM public.beacons
+  WHERE id = p_beacon_id;
+
+  RETURN jsonb_build_object('status', 200, 'success', true);
+END;
+$$;
+
 -- 6. Sécurité RLS stricte : bloquer totalement anon/authenticated, autoriser uniquement service_role
 REVOKE ALL ON SCHEMA public FROM anon, authenticated;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
@@ -424,11 +558,12 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC, anon, authenticated;
 GRANT USAGE ON SCHEMA public TO service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
-GRANT EXECUTE ON FUNCTION public.validate_beacon_scan(uuid, uuid, timestamptz) TO service_role;
+GRANT EXECUTE ON FUNCTION public.validate_beacon_scan(uuid, uuid, timestamptz, double precision, double precision, double precision, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.swap_clue_steps(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.assign_team_routes(jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.get_team_dashboard_state(uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.force_advance_step(uuid, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.delete_beacon_cleanly(uuid) TO service_role;
 
 ALTER TABLE public.beacons ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clues ENABLE ROW LEVEL SECURITY;

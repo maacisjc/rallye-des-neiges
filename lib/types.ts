@@ -46,3 +46,16 @@ export type AdminTeam = {
   beacon_order: string[];
   created_at: string;
 };
+
+export type AdminGpsAlert = {
+  id: string;
+  team_id: string;
+  team_name: string;
+  beacon_id: string | null;
+  beacon_name: string;
+  step_number: number | null;
+  scanned_at: string;
+  distance_meters: number | null;
+  scan_accuracy: number | null;
+  gps_alert_reason: string | null;
+};
