@@ -1,28 +1,71 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import AdminQrModal from '@/components/AdminQrModal';
-import type { AdminBeacon, AdminClue, AdminTeam } from '@/lib/types';
+import AdminQrPrintSheet from '@/components/AdminQrPrintSheet';
+import { formatDistance } from '@/lib/distance';
+import { formatTimeShortFR, getBeaconZoneStatus } from '@/lib/san-sicario';
+import type {
+  AdminBeacon,
+  AdminClue,
+  AdminTeam,
+  GameState,
+  GameStatus,
+} from '@/lib/types';
+
+const AUTO_REFRESH_INTERVAL_MS = 18000;
+
+const GAME_STATUS_OPTIONS: Array<{
+  value: GameStatus;
+  label: string;
+  activeClass: string;
+}> = [
+  {
+    value: 'waiting',
+    label: 'En attente',
+    activeClass: 'bg-amber-600 text-white border-amber-400',
+  },
+  {
+    value: 'running',
+    label: 'En cours',
+    activeClass: 'bg-emerald-600 text-white border-emerald-400',
+  },
+  {
+    value: 'finished',
+    label: 'Terminé',
+    activeClass: 'bg-slate-600 text-white border-slate-400',
+  },
+];
 
 export default function AdminPage() {
   const router = useRouter();
 
   const [authorized, setAuthorized] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
   const [beacons, setBeacons] = useState<AdminBeacon[]>([]);
   const [clues, setClues] = useState<AdminClue[]>([]);
   const [teams, setTeams] = useState<AdminTeam[]>([]);
+  const [gameState, setGameState] = useState<GameState>({
+    status: 'running',
+    updated_at: null,
+  });
 
-  // Bloc 1 : Création & édition GPS des balises
+  // Bloc 1 : Création, accordéon, impression A4 & édition GPS des balises
   const [newBeaconName, setNewBeaconName] = useState('');
   const [newBeaconLat, setNewBeaconLat] = useState('');
   const [newBeaconLng, setNewBeaconLng] = useState('');
   const [creatingBeacon, setCreatingBeacon] = useState(false);
   const [gpsEdits, setGpsEdits] = useState<Record<string, { lat: string; lng: string }>>({});
+  const [expandedBeaconIds, setExpandedBeaconIds] = useState<Record<string, boolean>>({});
   const [qrBeacon, setQrBeacon] = useState<AdminBeacon | null>(null);
+  const [showPrintSheet, setShowPrintSheet] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
   // Bloc 2 : Création & édition des indices
@@ -30,52 +73,95 @@ export default function AdminPage() {
   const [creatingClue, setCreatingClue] = useState(false);
   const [clueEdits, setClueEdits] = useState<Record<string, string>>({});
 
-  // Bloc 3 : Génération des parcours & validation manuelle
+  // Bloc 3 : Génération des parcours, contrôle d'état & actions équipes
   const [generatingRoutes, setGeneratingRoutes] = useState(false);
   const [advancingTeamId, setAdvancingTeamId] = useState<string | null>(null);
+  const [resettingTeamId, setResettingTeamId] = useState<string | null>(null);
+  const [deletingTeamId, setDeletingTeamId] = useState<string | null>(null);
+  const [updatingGameStatus, setUpdatingGameStatus] = useState(false);
+  const [resettingGame, setResettingGame] = useState(false);
 
-  const fetchAdminData = useCallback(async () => {
-    try {
-      const res = await fetch('/api/admin', { cache: 'no-store' });
-      if (res.status === 401) {
-        router.replace('/');
-        return;
+  // Préserver les champs en cours d'édition pendant l'auto-refresh
+  const dirtyGpsIdsRef = useRef<Set<string>>(new Set());
+  const dirtyClueIdsRef = useRef<Set<string>>(new Set());
+  const initializedAccordionRef = useRef(false);
+
+  const fetchAdminData = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? false;
+      if (!silent) setRefreshing(true);
+
+      try {
+        const res = await fetch('/api/admin', { cache: 'no-store' });
+        if (res.status === 401) {
+          router.replace('/');
+          return;
+        }
+        const data = await res.json();
+        if (!res.ok) {
+          if (!silent) setStatusMsg(`❌ ${data.error || 'Erreur de chargement'}`);
+          return;
+        }
+
+        setAuthorized(true);
+        const loadedBeacons = (data.beacons || []) as AdminBeacon[];
+        const loadedClues = (data.clues || []) as AdminClue[];
+        setBeacons(loadedBeacons);
+        setClues(loadedClues);
+        setTeams((data.teams || []) as AdminTeam[]);
+        if (data.gameState) {
+          setGameState(data.gameState as GameState);
+        }
+        setLastUpdatedAt(new Date().toISOString());
+
+        // Par défaut : replié s'il y a 5+ balises pour éviter le scroll excessif sur téléphone
+        if (!initializedAccordionRef.current && loadedBeacons.length > 0) {
+          const initialExpanded: Record<string, boolean> = {};
+          const shouldExpandByDefault = loadedBeacons.length < 5;
+          for (const b of loadedBeacons) {
+            initialExpanded[b.id] = shouldExpandByDefault;
+          }
+          setExpandedBeaconIds(initialExpanded);
+          initializedAccordionRef.current = true;
+        }
+
+        setGpsEdits((prev) => {
+          const next: Record<string, { lat: string; lng: string }> = {};
+          for (const b of loadedBeacons) {
+            if (dirtyGpsIdsRef.current.has(b.id) && prev[b.id]) {
+              next[b.id] = prev[b.id];
+            } else {
+              next[b.id] = {
+                lat: b.latitude != null ? String(b.latitude) : '',
+                lng: b.longitude != null ? String(b.longitude) : '',
+              };
+            }
+          }
+          return next;
+        });
+
+        setClueEdits((prev) => {
+          const next: Record<string, string> = {};
+          for (const c of loadedClues) {
+            if (dirtyClueIdsRef.current.has(c.id) && prev[c.id] !== undefined) {
+              next[c.id] = prev[c.id];
+            } else {
+              next[c.id] = c.content;
+            }
+          }
+          return next;
+        });
+      } catch {
+        if (!silent) setStatusMsg('❌ Impossible de contacter le serveur.');
+      } finally {
+        setLoading(false);
+        if (!silent) setRefreshing(false);
       }
-      const data = await res.json();
-      if (!res.ok) {
-        setStatusMsg(`❌ ${data.error || 'Erreur de chargement'}`);
-        return;
-      }
+    },
+    [router]
+  );
 
-      setAuthorized(true);
-      const loadedBeacons = (data.beacons || []) as AdminBeacon[];
-      const loadedClues = (data.clues || []) as AdminClue[];
-      setBeacons(loadedBeacons);
-      setClues(loadedClues);
-      setTeams((data.teams || []) as AdminTeam[]);
-
-      const nextGps: Record<string, { lat: string; lng: string }> = {};
-      for (const b of loadedBeacons) {
-        nextGps[b.id] = {
-          lat: b.latitude != null ? String(b.latitude) : '',
-          lng: b.longitude != null ? String(b.longitude) : '',
-        };
-      }
-      setGpsEdits(nextGps);
-
-      const nextClues: Record<string, string> = {};
-      for (const c of loadedClues) {
-        nextClues[c.id] = c.content;
-      }
-      setClueEdits(nextClues);
-    } catch {
-      setStatusMsg('❌ Impossible de contacter le serveur.');
-    } finally {
-      setLoading(false);
-    }
-  }, [router]);
-
-  // Protection serveur de /admin : vérifie le cookie HttpOnly signé via GET /api/admin
+  // Chargement initial + protection serveur via cookie HttpOnly signé
   useEffect(() => {
     let active = true;
     (async () => {
@@ -88,7 +174,99 @@ export default function AdminPage() {
     };
   }, [fetchAdminData]);
 
+  // Auto-refresh léger (18s) quand l'onglet est visible et aucun modal/print ouvert
+  useEffect(() => {
+    if (!authorized || !autoRefresh || showPrintSheet || qrBeacon) return;
+    const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      void fetchAdminData({ silent: true });
+    }, AUTO_REFRESH_INTERVAL_MS);
+
+    return () => clearInterval(interval);
+  }, [authorized, autoRefresh, showPrintSheet, qrBeacon, fetchAdminData]);
+
+  // --- CONTRÔLE GLOBAL DE LA PARTIE ---
+  const handleSetGameStatus = async (nextStatus: GameStatus) => {
+    if (nextStatus === gameState.status) return;
+    setUpdatingGameStatus(true);
+    setStatusMsg(null);
+
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'set_game_status', status: nextStatus }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error || "Impossible de modifier l'état."}`);
+        return;
+      }
+      if (data.gameState) {
+        setGameState(data.gameState as GameState);
+      }
+      const label = GAME_STATUS_OPTIONS.find((o) => o.value === nextStatus)?.label ?? nextStatus;
+      setStatusMsg(`🎛️ État de la partie défini sur : ${label}.`);
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors du changement d’état.');
+    } finally {
+      setUpdatingGameStatus(false);
+    }
+  };
+
+  const handleResetGame = async () => {
+    if (
+      !window.confirm(
+        'Réinitialiser toute la partie ? Tous les scans seront supprimés et la progression de TOUTES les équipes reviendra à 0 (les équipes, balises, indices et parcours sont conservés).'
+      )
+    ) {
+      return;
+    }
+
+    setResettingGame(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'reset_game' }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error || 'Réinitialisation globale impossible.'}`);
+        return;
+      }
+      setStatusMsg(
+        `♻️ Partie réinitialisée : ${data.resetTeams} équipe(s) remise(s) à 0, ${data.deletedScans} scan(s) supprimé(s).`
+      );
+      await fetchAdminData();
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors de la réinitialisation globale.');
+    } finally {
+      setResettingGame(false);
+    }
+  };
+
   // --- BLOC 1 : BALISES ---
+  const toggleBeaconExpanded = (beaconId: string) => {
+    setExpandedBeaconIds((prev) => ({
+      ...prev,
+      [beaconId]: !prev[beaconId],
+    }));
+  };
+
+  const allBeaconsExpanded =
+    beacons.length > 0 && beacons.every((b) => Boolean(expandedBeaconIds[b.id]));
+
+  const toggleAllBeacons = () => {
+    const nextValue = !allBeaconsExpanded;
+    const nextState: Record<string, boolean> = {};
+    for (const b of beacons) {
+      nextState[b.id] = nextValue;
+    }
+    setExpandedBeaconIds(nextState);
+  };
+
   const handleCreateBeacon = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newBeaconName.trim()) return;
@@ -115,6 +293,7 @@ export default function AdminPage() {
       setNewBeaconName('');
       setNewBeaconLat('');
       setNewBeaconLng('');
+      setExpandedBeaconIds((prev) => ({ ...prev, [data.beacon.id]: true }));
       setStatusMsg(`✅ Balise "${data.beacon.name}" ajoutée.`);
       await fetchAdminData();
     } finally {
@@ -148,7 +327,15 @@ export default function AdminPage() {
       return;
     }
 
-    setStatusMsg(`✅ GPS mis à jour pour "${data.beacon.name}".`);
+    dirtyGpsIdsRef.current.delete(beaconId);
+    const zone = getBeaconZoneStatus(latitude, longitude);
+    if (zone.hasCoords && !zone.inZone && zone.distanceMeters != null) {
+      setStatusMsg(
+        `✅ GPS enregistré pour "${data.beacon.name}" (⚠️ hors zone San Sicario : ${formatDistance(zone.distanceMeters)}).`
+      );
+    } else {
+      setStatusMsg(`✅ GPS mis à jour pour "${data.beacon.name}".`);
+    }
     await fetchAdminData();
   };
 
@@ -174,8 +361,14 @@ export default function AdminPage() {
           }),
         });
         if (res.ok) {
+          dirtyGpsIdsRef.current.delete(beacon.id);
+          const zone = getBeaconZoneStatus(latitude, longitude);
+          const zoneNote =
+            zone.hasCoords && !zone.inZone && zone.distanceMeters != null
+              ? ` • ⚠️ Hors zone (${formatDistance(zone.distanceMeters)})`
+              : '';
           setStatusMsg(
-            `✅ "${beacon.name}" calibrée (${latitude}, ${longitude} — ±${Math.round(pos.coords.accuracy)}m)`
+            `✅ "${beacon.name}" calibrée (${latitude}, ${longitude} — ±${Math.round(pos.coords.accuracy)}m)${zoneNote}`
           );
           await fetchAdminData();
         } else {
@@ -201,6 +394,7 @@ export default function AdminPage() {
       method: 'DELETE',
     });
     if (res.ok) {
+      dirtyGpsIdsRef.current.delete(beacon.id);
       setStatusMsg(`🗑️ Balise "${beacon.name}" supprimée.`);
       await fetchAdminData();
     } else {
@@ -251,6 +445,7 @@ export default function AdminPage() {
       }),
     });
     if (res.ok) {
+      dirtyClueIdsRef.current.delete(clueId);
       setStatusMsg('✅ Indice mis à jour.');
       await fetchAdminData();
     }
@@ -278,6 +473,7 @@ export default function AdminPage() {
       method: 'DELETE',
     });
     if (res.ok) {
+      dirtyClueIdsRef.current.delete(clue.id);
       setStatusMsg(`🗑️ Indice n°${clue.step_number} supprimé.`);
       await fetchAdminData();
     }
@@ -358,6 +554,71 @@ export default function AdminPage() {
     }
   };
 
+  const handleResetTeam = async (team: AdminTeam) => {
+    if (
+      !window.confirm(
+        `Réinitialiser la progression de "${team.name}" à 0 et supprimer ses scans ? Les autres équipes ne seront pas touchées.`
+      )
+    ) {
+      return;
+    }
+
+    setResettingTeamId(team.id);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reset_team',
+          teamId: team.id,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error || "Impossible de réinitialiser l'équipe."}`);
+        return;
+      }
+      setStatusMsg(
+        `↺ "${team.name}" remise à 0 (${data.deletedScans ?? 0} scan(s) supprimé(s)).`
+      );
+      await fetchAdminData();
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors de la réinitialisation.');
+    } finally {
+      setResettingTeamId(null);
+    }
+  };
+
+  const handleDeleteTeam = async (team: AdminTeam) => {
+    if (
+      !window.confirm(
+        `Supprimer définitivement l'équipe "${team.name}" ainsi que tout son historique de scans ?`
+      )
+    ) {
+      return;
+    }
+
+    setDeletingTeamId(team.id);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/admin?type=team&id=${encodeURIComponent(team.id)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setStatusMsg(`❌ ${data.error || "Impossible de supprimer l'équipe."}`);
+        return;
+      }
+      setStatusMsg(`🗑️ Équipe "${team.name}" supprimée.`);
+      await fetchAdminData();
+    } catch {
+      setStatusMsg('❌ Erreur réseau lors de la suppression.');
+    } finally {
+      setDeletingTeamId(null);
+    }
+  };
+
   const handleAdminLogout = async () => {
     await fetch('/api/admin', {
       method: 'POST',
@@ -375,28 +636,62 @@ export default function AdminPage() {
     );
   }
 
+  const outOfZoneCount = beacons.filter((b) => {
+    const z = getBeaconZoneStatus(b.latitude, b.longitude);
+    return z.hasCoords && !z.inZone;
+  }).length;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-white pb-16">
-      <header className="bg-slate-900 border-b border-slate-800 px-4 py-3.5 sticky top-0 z-20">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
-          <div>
-            <h1 className="font-bold text-base sm:text-lg">🛠️ Admin — Rallye des Neiges</h1>
-            <p className="text-xs text-slate-400">
+    <div className="min-h-screen bg-slate-950 text-white pb-16 print:min-h-0 print:bg-white print:pb-0">
+      <header
+        className={`sticky top-0 z-50 w-full bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))] ${
+          showPrintSheet ? 'print:hidden' : ''
+        }`}
+      >
+        <div className="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="font-bold text-base sm:text-lg truncate">
+              🛠️ Admin — Rallye des Neiges
+            </h1>
+            <p className="text-[11px] sm:text-xs text-slate-400">
               {beacons.length} balise(s) • {clues.length} indice(s) • {teams.length} équipe(s)
+              {lastUpdatedAt && (
+                <span className="hidden sm:inline">
+                  {' '}
+                  • Màj {new Date(lastUpdatedAt).toLocaleTimeString('fr-FR')}
+                </span>
+              )}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={() => void fetchAdminData()}
-              className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg font-medium"
+              onClick={() => setAutoRefresh((v) => !v)}
+              title={
+                autoRefresh
+                  ? 'Auto-rafraîchissement actif (18s) — cliquer pour mettre en pause'
+                  : 'Auto-rafraîchissement en pause — cliquer pour reprendre'
+              }
+              className={`px-2.5 py-1.5 text-[11px] rounded-lg font-semibold border transition ${
+                autoRefresh
+                  ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                  : 'bg-slate-800 text-slate-400 border-slate-700'
+              }`}
             >
-              🔄 Actualiser
+              {autoRefresh ? '● Live 18s' : '❚❚ Pause'}
+            </button>
+            <button
+              type="button"
+              disabled={refreshing}
+              onClick={() => void fetchAdminData()}
+              className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-60 rounded-lg font-medium"
+            >
+              {refreshing ? '⟳ ...' : '🔄 Rafraîchir'}
             </button>
             <button
               type="button"
               onClick={handleAdminLogout}
-              className="px-3 py-1.5 text-xs text-slate-400 hover:text-white bg-slate-800/60 rounded-lg"
+              className="px-2.5 py-1.5 text-xs text-slate-400 hover:text-white bg-slate-800/60 rounded-lg"
             >
               Quitter
             </button>
@@ -404,28 +699,91 @@ export default function AdminPage() {
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto p-4 space-y-8">
+      <main
+        className={`max-w-3xl mx-auto p-4 space-y-6 ${showPrintSheet ? 'print:hidden' : ''}`}
+      >
         {statusMsg && (
           <div className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-200 flex justify-between items-center gap-3">
             <span>{statusMsg}</span>
             <button
               type="button"
               onClick={() => setStatusMsg(null)}
-              className="text-slate-500 hover:text-white text-xs"
+              className="text-slate-500 hover:text-white text-xs shrink-0"
             >
               ✕
             </button>
           </div>
         )}
 
+        {/* CONTRÔLE GLOBAL DE LA PARTIE */}
+        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-2">
+            <h2 className="text-sm font-bold text-slate-200">🎛️ Contrôle de la partie</h2>
+            <div className="inline-flex flex-wrap gap-1.5">
+              {GAME_STATUS_OPTIONS.map((opt) => {
+                const isActive = gameState.status === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    disabled={updatingGameStatus}
+                    onClick={() => void handleSetGameStatus(opt.value)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold border transition disabled:opacity-60 ${
+                      isActive
+                        ? opt.activeClass
+                        : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-600'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={resettingGame || teams.length === 0}
+            onClick={() => void handleResetGame()}
+            className="px-3.5 py-2 bg-red-500/15 hover:bg-red-500/25 disabled:opacity-40 border border-red-500/40 text-red-200 rounded-xl text-xs font-bold transition shrink-0"
+          >
+            {resettingGame ? 'Réinitialisation...' : '♻️ Réinitialiser la partie'}
+          </button>
+        </section>
+
         {/* BLOC 1 : GESTION DES BALISES */}
-        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-5">
-          <div>
-            <h2 className="text-lg font-bold">1. Gestion des Balises ({beacons.length})</h2>
-            <p className="text-xs text-slate-400">
-              Crée tes balises avec un simple nom (le GPS est optionnel et modifiable sur le terrain).
-              Copie l&apos;URL sur ta puce NFC ou utilise le QR Code de secours.
-            </p>
+        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-5">
+          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold">1. Gestion des Balises ({beacons.length})</h2>
+              <p className="text-xs text-slate-400">
+                Crée tes balises avec un simple nom (le GPS est optionnel et modifiable sur le terrain).
+              </p>
+              {outOfZoneCount > 0 && (
+                <p className="text-xs text-orange-300 mt-1">
+                  ⚠️ {outOfZoneCount} balise(s) ont des coordonnées hors de la zone de San Sicario (rayon 15 km).
+                </p>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {beacons.length > 0 && (
+                <button
+                  type="button"
+                  onClick={toggleAllBeacons}
+                  className="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold"
+                >
+                  {allBeaconsExpanded ? '▲ Tout replier' : '▼ Tout déplier'}
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={beacons.length === 0}
+                onClick={() => setShowPrintSheet(true)}
+                className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 rounded-xl text-xs font-bold transition"
+              >
+                🖨️ Imprimer tous les QR codes (A4)
+              </button>
+            </div>
           </div>
 
           <form
@@ -482,7 +840,7 @@ export default function AdminPage() {
             </button>
           </form>
 
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             {beacons.length === 0 ? (
               <p className="text-sm text-slate-400 text-center py-4">
                 Aucune balise créée pour le moment.
@@ -490,98 +848,134 @@ export default function AdminPage() {
             ) : (
               beacons.map((b) => {
                 const edit = gpsEdits[b.id] || { lat: '', lng: '' };
-                const hasCoords = b.latitude != null && b.longitude != null;
+                const zone = getBeaconZoneStatus(b.latitude, b.longitude);
+                const isExpanded = Boolean(expandedBeaconIds[b.id]);
 
                 return (
                   <div
                     key={b.id}
-                    className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3"
+                    className={`bg-slate-950 border rounded-xl overflow-hidden transition ${
+                      zone.hasCoords && !zone.inZone
+                        ? 'border-orange-500/45'
+                        : 'border-slate-800'
+                    }`}
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-bold text-sm text-white">{b.name}</span>
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                            hasCoords
-                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                              : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                          }`}
-                        >
-                          {hasCoords ? 'GPS OK' : 'GPS en attente'}
+                    <div className="p-3.5 flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleBeaconExpanded(b.id)}
+                        className="flex flex-wrap items-center gap-2 text-left min-w-0 flex-1"
+                        aria-expanded={isExpanded}
+                      >
+                        <span className="text-xs text-slate-500 w-4 shrink-0">
+                          {isExpanded ? '▼' : '▶'}
                         </span>
-                      </div>
+                        <span className="font-bold text-sm text-white truncate">{b.name}</span>
+                        {!zone.hasCoords ? (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-500/40">
+                            GPS en attente
+                          </span>
+                        ) : zone.inZone ? (
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-emerald-500/15 text-emerald-300 border-emerald-500/40">
+                            GPS OK
+                          </span>
+                        ) : (
+                          <span
+                            title="Coordonnées situées à plus de 15 km de San Sicario (44.958, 6.803). Coordonnées de test autorisées."
+                            className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-orange-500/20 text-orange-300 border-orange-500/50"
+                          >
+                            ⚠️ Hors zone ({zone.distanceMeters != null ? formatDistance(zone.distanceMeters) : '—'})
+                          </span>
+                        )}
+                      </button>
 
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => handleCopyNfcUrl(b)}
-                          className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold"
-                        >
-                          {copiedId === b.id ? '✅ Copié !' : '📋 Copier URL NFC'}
-                        </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
                         <button
                           type="button"
                           onClick={() => setQrBeacon(b)}
                           className="px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-semibold"
                         >
-                          📱 QR Code
+                          📱 QR
                         </button>
                         <button
                           type="button"
-                          onClick={() => handleDeleteBeacon(b)}
-                          className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 rounded-lg text-xs font-semibold"
+                          onClick={() => toggleBeaconExpanded(b.id)}
+                          className="px-2 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-slate-300"
                         >
-                          🗑️
+                          {isExpanded ? 'Replier' : 'Détails'}
                         </button>
                       </div>
                     </div>
 
-                    <p className="text-[11px] font-mono text-slate-400 break-all bg-slate-900/70 px-2.5 py-1.5 rounded-lg">
-                      /scan?token={b.token}
-                    </p>
+                    {isExpanded && (
+                      <div className="px-3.5 pb-3.5 pt-2 border-t border-slate-800/80 space-y-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyNfcUrl(b)}
+                            className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold"
+                          >
+                            {copiedId === b.id ? '✅ Copié !' : '📋 Copier URL NFC'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteBeacon(b)}
+                            className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 border border-red-500/30 text-red-300 rounded-lg text-xs font-semibold"
+                          >
+                            🗑️ Supprimer la balise
+                          </button>
+                        </div>
 
-                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-center">
-                      <input
-                        type="number"
-                        step="any"
-                        value={edit.lat}
-                        onChange={(e) =>
-                          setGpsEdits((prev) => ({
-                            ...prev,
-                            [b.id]: { ...edit, lat: e.target.value },
-                          }))
-                        }
-                        placeholder="Latitude"
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono outline-none"
-                      />
-                      <input
-                        type="number"
-                        step="any"
-                        value={edit.lng}
-                        onChange={(e) =>
-                          setGpsEdits((prev) => ({
-                            ...prev,
-                            [b.id]: { ...edit, lng: e.target.value },
-                          }))
-                        }
-                        placeholder="Longitude"
-                        className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono outline-none"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => handleSaveBeaconGps(b.id)}
-                        className="py-1.5 px-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold"
-                      >
-                        💾 Enregistrer GPS
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleCalibrateBeaconGps(b)}
-                        className="py-1.5 px-2.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 rounded-lg text-xs font-semibold"
-                      >
-                        📍 Calibrer ici
-                      </button>
-                    </div>
+                        <p className="text-[11px] font-mono text-slate-400 break-all bg-slate-900/70 px-2.5 py-1.5 rounded-lg">
+                          /scan?token={b.token}
+                        </p>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 items-center">
+                          <input
+                            type="number"
+                            step="any"
+                            value={edit.lat}
+                            onChange={(e) => {
+                              dirtyGpsIdsRef.current.add(b.id);
+                              setGpsEdits((prev) => ({
+                                ...prev,
+                                [b.id]: { ...edit, lat: e.target.value },
+                              }));
+                            }}
+                            placeholder="Latitude"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono outline-none"
+                          />
+                          <input
+                            type="number"
+                            step="any"
+                            value={edit.lng}
+                            onChange={(e) => {
+                              dirtyGpsIdsRef.current.add(b.id);
+                              setGpsEdits((prev) => ({
+                                ...prev,
+                                [b.id]: { ...edit, lng: e.target.value },
+                              }));
+                            }}
+                            placeholder="Longitude"
+                            className="px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveBeaconGps(b.id)}
+                            className="py-1.5 px-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold"
+                          >
+                            💾 Enregistrer GPS
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCalibrateBeaconGps(b)}
+                            className="py-1.5 px-2.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 rounded-lg text-xs font-semibold"
+                          >
+                            📍 Calibrer ici
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })
@@ -590,7 +984,7 @@ export default function AdminPage() {
         </section>
 
         {/* BLOC 2 : GESTION DES INDICES INDÉPENDANTS */}
-        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
+        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
           <div>
             <h2 className="text-lg font-bold">2. Gestion des Indices ({clues.length})</h2>
             <p className="text-xs text-slate-400">
@@ -640,9 +1034,10 @@ export default function AdminPage() {
                   <input
                     type="text"
                     value={clueEdits[c.id] ?? c.content}
-                    onChange={(e) =>
-                      setClueEdits((prev) => ({ ...prev, [c.id]: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      dirtyClueIdsRef.current.add(c.id);
+                      setClueEdits((prev) => ({ ...prev, [c.id]: e.target.value }));
+                    }}
                     className="flex-1 px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-800 text-sm outline-none"
                   />
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -685,16 +1080,16 @@ export default function AdminPage() {
           </div>
         </section>
 
-        {/* BLOC 3 : GESTION DES ÉQUIPES & GÉNÉRATION DES PARCOURS */}
-        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-5 space-y-4">
+        {/* BLOC 3 : GESTION DES ÉQUIPES & CLASSEMENT EN DIRECT */}
+        <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 className="text-lg font-bold">
-                3. Équipes & Génération des parcours ({teams.length})
+                3. Équipes & Classement en direct ({teams.length})
               </h2>
               <p className="text-xs text-slate-400">
-                Répartit équitablement la 1ère balise de départ puis génère un ordre aléatoire
-                unique pour chaque équipe (progression remise à 0).
+                Trié par avancement (puis validation la plus rapide en cas d&apos;égalité). Clique
+                sur une équipe pour ouvrir sa fiche complète.
               </p>
             </div>
             <button
@@ -716,7 +1111,7 @@ export default function AdminPage() {
                 la page d&apos;accueil.
               </p>
             ) : (
-              teams.map((t) => {
+              teams.map((t, idx) => {
                 const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
                 const isDone = total > 0 && t.current_step >= total;
                 const activeBeaconId =
@@ -725,21 +1120,60 @@ export default function AdminPage() {
                   ? beacons.find((b) => b.id === activeBeaconId)?.name
                   : undefined;
 
+                const rankClass =
+                  t.current_step > 0 && idx === 0
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                    : t.current_step > 0 && idx === 1
+                      ? 'bg-slate-400/20 text-slate-200 border-slate-400/40'
+                      : t.current_step > 0 && idx === 2
+                        ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
+                        : 'bg-slate-900 text-slate-400 border-slate-700';
+
                 return (
                   <div
                     key={t.id}
-                    className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-sm"
+                    className="px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-sm"
                   >
-                    <div>
-                      <span className="font-semibold text-white">{t.name}</span>
-                      {activeBeaconName && (
-                        <p className="text-xs text-slate-400">
-                          Cible actuelle : <span className="text-orange-300">{activeBeaconName}</span>
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span
+                        className={`text-[11px] font-bold px-2 py-0.5 rounded-md border shrink-0 mt-0.5 ${rankClass}`}
+                      >
+                        #{idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <Link
+                          href={`/admin/teams/${t.id}`}
+                          className="font-semibold text-white hover:text-blue-300 underline-offset-2 hover:underline transition inline-flex items-center gap-1"
+                        >
+                          <span className="truncate">{t.name}</span>
+                          <span className="text-xs text-slate-500">›</span>
+                        </Link>
+                        {activeBeaconName && (
+                          <p className="text-xs text-slate-400">
+                            Cible actuelle :{' '}
+                            <span className="text-orange-300 font-medium">{activeBeaconName}</span>
+                          </p>
+                        )}
+                        <p className="text-[11px] text-slate-500">
+                          {t.last_scan_at ? (
+                            <>
+                              Dernier scan :{' '}
+                              <span className="text-slate-300">
+                                {t.last_beacon_name || 'Balise'}
+                              </span>{' '}
+                              à {formatTimeShortFR(t.last_scan_at)}
+                              {t.last_beacon_validated_by_admin && (
+                                <span className="ml-1 text-amber-400">(admin)</span>
+                              )}
+                            </>
+                          ) : (
+                            'Aucun scan'
+                          )}
                         </p>
-                      )}
+                      </div>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0">
                       <span
                         className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
                           total === 0
@@ -757,11 +1191,31 @@ export default function AdminPage() {
                           type="button"
                           disabled={advancingTeamId === t.id}
                           onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
-                          className="px-3 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition"
+                          className="px-2.5 py-1.5 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold transition"
                         >
-                          {advancingTeamId === t.id ? 'Validation...' : "⏭️ Valider l'étape"}
+                          {advancingTeamId === t.id ? '...' : "⏭️ Valider l'étape"}
                         </button>
                       )}
+
+                      <button
+                        type="button"
+                        disabled={resettingTeamId === t.id}
+                        onClick={() => void handleResetTeam(t)}
+                        title="Réinitialiser la progression de cette équipe"
+                        className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg text-xs font-semibold transition"
+                      >
+                        {resettingTeamId === t.id ? '...' : '↺ Reset'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={deletingTeamId === t.id}
+                        onClick={() => void handleDeleteTeam(t)}
+                        title="Supprimer cette équipe"
+                        className="px-2.5 py-1.5 bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 border border-red-500/30 text-red-300 rounded-lg text-xs font-semibold transition"
+                      >
+                        {deletingTeamId === t.id ? '...' : '🗑️'}
+                      </button>
                     </div>
                   </div>
                 );
@@ -772,6 +1226,11 @@ export default function AdminPage() {
       </main>
 
       <AdminQrModal beacon={qrBeacon} onClose={() => setQrBeacon(null)} />
+      <AdminQrPrintSheet
+        open={showPrintSheet}
+        beacons={beacons}
+        onClose={() => setShowPrintSheet(false)}
+      />
     </div>
   );
 }

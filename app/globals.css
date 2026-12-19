@@ -51,3 +51,43 @@ body {
 .animate-confetti {
   animation: confettiFall 1.9s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
 }
+
+@page {
+  size: A4 portrait;
+  margin: 10mm;
+}
+
+@media print {
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  .qr-print-sheet {
+    position: static !important;
+    display: block !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    width: 100% !important;
+    overflow: visible !important;
+  }
+
+  .qr-print-grid {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 6mm !important;
+  }
+
+  .qr-print-card {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    border: 1.5px dashed #94a3b8 !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+}

@@ -12,7 +12,7 @@ export function getServiceSupabase() {
 }
 
 export function getAdminPassword(): string {
-  return process.env.ADMIN_PASSWORD || process.env.NEXT_PUBLIC_ADMIN_PASSWORD || 'admin2026';
+  return process.env.ADMIN_PASSWORD || (process.env.NODE_ENV === 'production' ? '' : 'admin2026');
 }
 
 function getSessionSecret(): Buffer {
@@ -25,6 +25,7 @@ function getSessionSecret(): Buffer {
 }
 
 export function safeEqualStrings(a: string, b: string): boolean {
+  if (!a || !b) return false;
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
   if (bufA.length !== bufB.length) return false;
@@ -80,13 +81,23 @@ export function createAdminSessionToken(): string {
   });
 }
 
-export function isAdminAuthorized(req: Request): boolean {
-  const cookieToken = readCookieValue(req, ADMIN_COOKIE_NAME);
-  const payload = verifyPayload<{ role?: string; exp?: number }>(cookieToken);
-  if (payload && payload.role === 'admin') return true;
+export function verifyAdminSessionToken(token: string | null | undefined): boolean {
+  if (!token) return false;
+  const payload = verifyPayload<{ role?: string; exp?: number }>(token);
+  return Boolean(payload && payload.role === 'admin');
+}
 
+export function hasValidAdminSessionCookie(req: Request): boolean {
+  const cookieToken = readCookieValue(req, ADMIN_COOKIE_NAME);
+  return verifyAdminSessionToken(cookieToken);
+}
+
+export function isAdminAuthorized(req: Request): boolean {
+  if (hasValidAdminSessionCookie(req)) return true;
+
+  const expected = getAdminPassword();
   const provided = req.headers.get('x-admin-password');
-  return Boolean(provided && safeEqualStrings(provided, getAdminPassword()));
+  return Boolean(expected && provided && safeEqualStrings(provided, expected));
 }
 
 export function hashPassword(password: string): string {

@@ -67,6 +67,38 @@ CREATE TABLE IF NOT EXISTS public.scans (
   scanned_at timestamptz NOT NULL DEFAULT now()
 );
 
+-- 4b. Table d'état global de la partie (compatible avec les colonnes historiques)
+CREATE TABLE IF NOT EXISTS public.game_state (
+  id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  status text NOT NULL DEFAULT 'running' CHECK (status IN ('waiting', 'running', 'finished')),
+  is_frozen boolean NOT NULL DEFAULT false,
+  is_final_unlocked boolean NOT NULL DEFAULT false,
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.game_state
+  ADD COLUMN IF NOT EXISTS status text NOT NULL DEFAULT 'running',
+  ADD COLUMN IF NOT EXISTS is_frozen boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS is_final_unlocked boolean NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS updated_at timestamptz NOT NULL DEFAULT now();
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_constraint
+    WHERE conname = 'game_state_status_check'
+      AND conrelid = 'public.game_state'::regclass
+  ) THEN
+    ALTER TABLE public.game_state
+      ADD CONSTRAINT game_state_status_check
+      CHECK (status IN ('waiting', 'running', 'finished'));
+  END IF;
+END $$;
+
+INSERT INTO public.game_state (id, status, is_frozen, is_final_unlocked)
+VALUES (1, 'running', false, false)
+ON CONFLICT (id) DO NOTHING;
+
 ALTER TABLE public.scans
   ADD COLUMN IF NOT EXISTS beacon_id uuid REFERENCES public.beacons(id) ON DELETE CASCADE,
   ADD COLUMN IF NOT EXISTS step_number integer,
@@ -415,6 +447,294 @@ BEGIN
 END;
 $$;
 
+-- 5f. Réinitialisation atomique d'une seule équipe (conserve son parcours, supprime ses scans)
+CREATE OR REPLACE FUNCTION public.reset_team_progress(p_team_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_team RECORD;
+  v_deleted_scans integer := 0;
+BEGIN
+  SELECT id, name
+  INTO v_team
+  FROM public.teams
+  WHERE id = p_team_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 404, 'error', 'Équipe introuvable.');
+  END IF;
+
+  DELETE FROM public.scans
+  WHERE team_id = v_team.id;
+  GET DIAGNOSTICS v_deleted_scans = ROW_COUNT;
+
+  UPDATE public.teams
+  SET current_step = 0
+  WHERE id = v_team.id;
+
+  RETURN jsonb_build_object(
+    'status', 200,
+    'success', true,
+    'teamId', v_team.id,
+    'teamName', v_team.name,
+    'deletedScans', v_deleted_scans
+  );
+END;
+$$;
+
+-- 5g. Réinitialisation globale de la partie (conserve équipes, balises, indices et parcours)
+CREATE OR REPLACE FUNCTION public.reset_all_teams_progress()
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_deleted_scans integer := 0;
+  v_reset_teams integer := 0;
+BEGIN
+  DELETE FROM public.scans WHERE id IS NOT NULL;
+  GET DIAGNOSTICS v_deleted_scans = ROW_COUNT;
+
+  UPDATE public.teams SET current_step = 0 WHERE id IS NOT NULL;
+  GET DIAGNOSTICS v_reset_teams = ROW_COUNT;
+
+  INSERT INTO public.game_state (id, status, is_frozen, is_final_unlocked, updated_at)
+  VALUES (1, 'waiting', true, false, now())
+  ON CONFLICT (id) DO UPDATE
+  SET status = 'waiting',
+      is_frozen = true,
+      is_final_unlocked = false,
+      updated_at = now();
+
+  RETURN jsonb_build_object(
+    'status', 200,
+    'success', true,
+    'resetTeams', v_reset_teams,
+    'deletedScans', v_deleted_scans,
+    'gameStatus', 'waiting'
+  );
+END;
+$$;
+
+-- 5h. Suppression atomique d'une équipe et de ses scans associés (cascade propre)
+CREATE OR REPLACE FUNCTION public.delete_team_cascade(p_team_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_team RECORD;
+  v_deleted_scans integer := 0;
+BEGIN
+  SELECT id, name
+  INTO v_team
+  FROM public.teams
+  WHERE id = p_team_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('status', 404, 'error', 'Équipe introuvable.');
+  END IF;
+
+  DELETE FROM public.scans
+  WHERE team_id = v_team.id;
+  GET DIAGNOSTICS v_deleted_scans = ROW_COUNT;
+
+  DELETE FROM public.teams
+  WHERE id = v_team.id;
+
+  RETURN jsonb_build_object(
+    'status', 200,
+    'success', true,
+    'teamId', v_team.id,
+    'teamName', v_team.name,
+    'deletedScans', v_deleted_scans
+  );
+END;
+$$;
+
+-- 5i. Mise à jour atomique de l'état global du jeu (En attente / En cours / Terminé)
+CREATE OR REPLACE FUNCTION public.set_game_status(p_status text)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_is_frozen boolean;
+  v_is_final boolean;
+  v_updated_at timestamptz := now();
+BEGIN
+  IF p_status NOT IN ('waiting', 'running', 'finished') THEN
+    RETURN jsonb_build_object('status', 400, 'error', 'État de partie invalide.');
+  END IF;
+
+  v_is_frozen := p_status IN ('waiting', 'finished');
+  v_is_final := p_status = 'finished';
+
+  INSERT INTO public.game_state (id, status, is_frozen, is_final_unlocked, updated_at)
+  VALUES (1, p_status, v_is_frozen, v_is_final, v_updated_at)
+  ON CONFLICT (id) DO UPDATE
+  SET status = EXCLUDED.status,
+      is_frozen = EXCLUDED.is_frozen,
+      is_final_unlocked = EXCLUDED.is_final_unlocked,
+      updated_at = EXCLUDED.updated_at;
+
+  RETURN jsonb_build_object(
+    'status', 200,
+    'success', true,
+    'gameState', jsonb_build_object(
+      'status', p_status,
+      'updated_at', v_updated_at
+    )
+  );
+END;
+$$;
+
+-- 5j. Lecture détaillée admin d'une équipe (parcours complet, historique scans, indices)
+CREATE OR REPLACE FUNCTION public.get_admin_team_detail(p_team_id uuid)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_team RECORD;
+  v_total_steps integer;
+  v_current_step integer;
+  v_is_completed boolean;
+  v_active_beacon_name text := NULL;
+  v_route jsonb := '[]'::jsonb;
+  v_scans jsonb := '[]'::jsonb;
+  v_unlocked_clues jsonb := '[]'::jsonb;
+  v_started_at timestamptz := NULL;
+  v_last_scan_at timestamptz := NULL;
+  v_scans_count integer := 0;
+  v_elapsed_ms bigint := NULL;
+BEGIN
+  SELECT id, name, current_step, beacon_order, created_at
+  INTO v_team
+  FROM public.teams
+  WHERE id = p_team_id;
+
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('found', false);
+  END IF;
+
+  v_total_steps := COALESCE(array_length(v_team.beacon_order, 1), 0);
+  v_current_step := LEAST(GREATEST(COALESCE(v_team.current_step, 0), 0), v_total_steps);
+  v_is_completed := v_total_steps > 0 AND v_current_step >= v_total_steps;
+
+  IF v_total_steps > 0 AND NOT v_is_completed THEN
+    SELECT name INTO v_active_beacon_name
+    FROM public.beacons
+    WHERE id = v_team.beacon_order[v_current_step + 1];
+  END IF;
+
+  IF v_total_steps > 0 THEN
+    SELECT COALESCE(
+      jsonb_agg(
+        jsonb_build_object(
+          'step_number', u.ord::integer,
+          'beacon_id', u.bid,
+          'beacon_name', COALESCE(b.name, 'Balise supprimée'),
+          'latitude', b.latitude,
+          'longitude', b.longitude,
+          'status', CASE
+            WHEN u.ord::integer <= v_current_step THEN 'validated'
+            WHEN u.ord::integer = v_current_step + 1 THEN 'current'
+            ELSE 'upcoming'
+          END,
+          'scanned_at', s.scanned_at,
+          'validated_by_admin', COALESCE(s.validated_by_admin, false)
+        )
+        ORDER BY u.ord ASC
+      ),
+      '[]'::jsonb
+    )
+    INTO v_route
+    FROM unnest(v_team.beacon_order) WITH ORDINALITY AS u(bid, ord)
+    LEFT JOIN public.beacons b ON b.id = u.bid
+    LEFT JOIN public.scans s ON s.team_id = v_team.id AND s.step_number = u.ord::integer;
+  END IF;
+
+  SELECT COALESCE(
+    jsonb_agg(
+      jsonb_build_object(
+        'id', s.id,
+        'beacon_id', s.beacon_id,
+        'beacon_name', COALESCE(b.name, 'Balise supprimée'),
+        'step_number', s.step_number,
+        'scanned_at', s.scanned_at,
+        'validated_by_admin', COALESCE(s.validated_by_admin, false),
+        'admin_note', s.admin_note
+      )
+      ORDER BY s.scanned_at ASC, s.step_number ASC NULLS LAST
+    ),
+    '[]'::jsonb
+  ),
+  MIN(s.scanned_at),
+  MAX(s.scanned_at),
+  COUNT(*)::integer
+  INTO v_scans, v_started_at, v_last_scan_at, v_scans_count
+  FROM public.scans s
+  LEFT JOIN public.beacons b ON b.id = s.beacon_id
+  WHERE s.team_id = v_team.id;
+
+  IF v_started_at IS NOT NULL THEN
+    IF v_is_completed AND v_last_scan_at IS NOT NULL THEN
+      v_elapsed_ms := GREATEST(0, (EXTRACT(EPOCH FROM (v_last_scan_at - v_started_at)) * 1000)::bigint);
+    ELSE
+      v_elapsed_ms := GREATEST(0, (EXTRACT(EPOCH FROM (now() - v_started_at)) * 1000)::bigint);
+    END IF;
+  END IF;
+
+  IF v_current_step > 0 THEN
+    SELECT COALESCE(
+      jsonb_agg(
+        jsonb_build_object(
+          'step_number', c.step_number,
+          'content', c.content
+        )
+        ORDER BY c.step_number ASC
+      ),
+      '[]'::jsonb
+    )
+    INTO v_unlocked_clues
+    FROM public.clues c
+    WHERE c.step_number >= 1 AND c.step_number <= v_current_step;
+  END IF;
+
+  RETURN jsonb_build_object(
+    'found', true,
+    'team', jsonb_build_object(
+      'id', v_team.id,
+      'name', v_team.name,
+      'current_step', v_current_step,
+      'total_steps', v_total_steps,
+      'created_at', v_team.created_at,
+      'is_completed', v_is_completed,
+      'active_beacon_name', v_active_beacon_name
+    ),
+    'stats', jsonb_build_object(
+      'started_at', v_started_at,
+      'last_scan_at', v_last_scan_at,
+      'total_elapsed_ms', v_elapsed_ms,
+      'scans_count', v_scans_count
+    ),
+    'route', v_route,
+    'scans', v_scans,
+    'unlockedClues', v_unlocked_clues
+  );
+END;
+$$;
+
 -- 6. Sécurité RLS stricte : bloquer totalement anon/authenticated, autoriser uniquement service_role
 REVOKE ALL ON SCHEMA public FROM anon, authenticated;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
@@ -429,11 +749,17 @@ GRANT EXECUTE ON FUNCTION public.swap_clue_steps(uuid, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.assign_team_routes(jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.get_team_dashboard_state(uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.force_advance_step(uuid, text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.reset_team_progress(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.reset_all_teams_progress() TO service_role;
+GRANT EXECUTE ON FUNCTION public.delete_team_cascade(uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.set_game_status(text) TO service_role;
+GRANT EXECUTE ON FUNCTION public.get_admin_team_detail(uuid) TO service_role;
 
 ALTER TABLE public.beacons ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.clues ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.teams ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.scans ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.game_state ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public read teams" ON public.teams;
 DROP POLICY IF EXISTS "Public read checkpoints" ON public.checkpoints;
