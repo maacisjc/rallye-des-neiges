@@ -4,11 +4,38 @@ import {
   getAuthenticatedTeamId,
   getServiceSupabase,
 } from '@/lib/server-supabase';
-import type { PublicBeacon, TeamStateResponse, UnlockedClue, ValidatedBeacon } from '@/lib/types';
+import type {
+  GameStatus,
+  PublicBeacon,
+  TeamStateResponse,
+  UnlockedClue,
+  ValidatedBeacon,
+} from '@/lib/types';
 
-type DashboardRpcResult = TeamStateResponse & {
+type DashboardRpcResult = Omit<TeamStateResponse, 'gameStatus'> & {
   found: boolean;
+  gameStatus?: string | null;
 };
+
+type GameStateRow = {
+  status?: string | null;
+  is_frozen?: boolean | null;
+  is_final_unlocked?: boolean | null;
+};
+
+function resolveGameStatus(row: GameStateRow | null | undefined): GameStatus {
+  if (!row) return 'running';
+  if (row.status === 'waiting' || row.status === 'running' || row.status === 'finished') {
+    return row.status;
+  }
+  if (row.is_final_unlocked) return 'finished';
+  if (row.is_frozen) return 'waiting';
+  return 'running';
+}
+
+function isValidGameStatus(value: unknown): value is GameStatus {
+  return value === 'waiting' || value === 'running' || value === 'finished';
+}
 
 export async function GET(req: Request) {
   // Sécurité anti-IDOR : on lit UNIQUEMENT le cookie HttpOnly signé HMAC
@@ -21,10 +48,17 @@ export async function GET(req: Request) {
   try {
     const supabase = getServiceSupabase();
 
-    // 1. Chemin rapide : 1 seule RPC PostgreSQL
-    const { data: rpcData, error: rpcErr } = await supabase.rpc('get_team_dashboard_state', {
-      p_team_id: teamId,
-    });
+    // 1. Chemin rapide : 1 seule RPC PostgreSQL (lecture game_state en parallèle si RPC non encore mise à jour)
+    const [{ data: rpcData, error: rpcErr }, gameStateRes] = await Promise.all([
+      supabase.rpc('get_team_dashboard_state', {
+        p_team_id: teamId,
+      }),
+      supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
+    ]);
+
+    const fallbackGameStatus: GameStatus = gameStateRes.error
+      ? 'running'
+      : resolveGameStatus(gameStateRes.data as GameStateRow | null);
 
     if (!rpcErr && rpcData) {
       const result = rpcData as DashboardRpcResult;
@@ -34,12 +68,17 @@ export async function GET(req: Request) {
         return res;
       }
 
+      const gameStatus: GameStatus = isValidGameStatus(result.gameStatus)
+        ? result.gameStatus
+        : fallbackGameStatus;
+
       return NextResponse.json({
         team: result.team,
         activeBeacon: result.activeBeacon ?? null,
         validatedBeacons: result.validatedBeacons ?? [],
         unlockedClues: result.unlockedClues ?? [],
         isCompleted: Boolean(result.isCompleted),
+        gameStatus,
       });
     }
 
@@ -122,6 +161,7 @@ export async function GET(req: Request) {
       validatedBeacons,
       unlockedClues,
       isCompleted,
+      gameStatus: fallbackGameStatus,
     });
   } catch {
     return NextResponse.json(

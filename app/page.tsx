@@ -236,13 +236,13 @@ function HomeContent() {
     };
   }, [loadTeamState, syncOfflineScans]);
 
-  // Synchronisation automatique silencieuse toutes les 15s tant que le parcours est en cours
+  // Synchronisation automatique silencieuse toutes les 15s (inclut l'évolution de gameStatus)
   const activeTeamId = teamState?.team.id ?? null;
-  const activeTotalSteps = teamState?.team.total_steps ?? 0;
   const activeIsCompleted = teamState?.isCompleted ?? false;
+  const activeGameStatus = teamState?.gameStatus ?? 'running';
 
   useEffect(() => {
-    if (!activeTeamId || activeTotalSteps === 0 || activeIsCompleted) {
+    if (!activeTeamId || (activeIsCompleted && activeGameStatus === 'finished')) {
       return;
     }
 
@@ -253,7 +253,7 @@ function HomeContent() {
     }, 15_000);
 
     return () => clearInterval(intervalId);
-  }, [activeTeamId, activeTotalSteps, activeIsCompleted, loadTeamState]);
+  }, [activeTeamId, activeIsCompleted, activeGameStatus, loadTeamState]);
 
   useEffect(() => {
     return () => {
@@ -548,7 +548,9 @@ function HomeContent() {
   }
 
   // TABLEAU DE BORD ÉQUIPE (MODE SOLEIL & GANTS)
-  const { team, activeBeacon, validatedBeacons, unlockedClues, isCompleted } = teamState;
+  const { team, activeBeacon, validatedBeacons, unlockedClues, isCompleted, gameStatus } =
+    teamState;
+  const effectiveGameStatus = gameStatus ?? 'running';
   const activeHasCoords =
     activeBeacon &&
     typeof activeBeacon.latitude === 'number' &&
@@ -576,6 +578,24 @@ function HomeContent() {
       </header>
 
       <main className="max-w-md mx-auto p-4 space-y-5">
+        {effectiveGameStatus === 'waiting' && (
+          <div
+            role="status"
+            className="bg-amber-100 border-2 border-amber-700 rounded-2xl p-4 text-sm sm:text-base font-black text-amber-950 shadow-sm"
+          >
+            ⏳ En attente du départ — Les scans seront activés dès le lancement par l&apos;organisation.
+          </div>
+        )}
+
+        {effectiveGameStatus === 'finished' && (
+          <div
+            role="status"
+            className="bg-slate-900 border-2 border-red-500 rounded-2xl p-4 text-sm sm:text-base font-black text-white shadow-sm"
+          >
+            🏁 Rallye terminé — Les scans sont clôturés. Rendez-vous à l&apos;arrivée !
+          </div>
+        )}
+
         {syncMsg && (
           <div className="bg-emerald-100 border-2 border-emerald-700 rounded-2xl p-3.5 text-sm font-bold text-emerald-950 flex justify-between items-center">
             <span>{syncMsg}</span>

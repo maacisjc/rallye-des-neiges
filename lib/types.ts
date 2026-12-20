@@ -15,6 +15,13 @@ export type UnlockedClue = {
   content: string;
 };
 
+export type GameStatus = 'waiting' | 'running' | 'finished';
+
+export type GameState = {
+  status: GameStatus;
+  updated_at: string | null;
+};
+
 export type TeamStateResponse = {
   team: {
     id: string;
@@ -26,6 +33,7 @@ export type TeamStateResponse = {
   validatedBeacons: ValidatedBeacon[];
   unlockedClues: UnlockedClue[];
   isCompleted: boolean;
+  gameStatus: GameStatus;
 };
 
 export type AdminBeacon = PublicBeacon & {
@@ -37,13 +45,6 @@ export type AdminClue = {
   id: string;
   step_number: number;
   content: string;
-};
-
-export type GameStatus = 'waiting' | 'running' | 'finished';
-
-export type GameState = {
-  status: GameStatus;
-  updated_at: string | null;
 };
 
 export type AdminTeam = {

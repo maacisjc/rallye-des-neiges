@@ -324,7 +324,22 @@ DECLARE
   v_active_beacon jsonb := NULL;
   v_validated_beacons jsonb := '[]'::jsonb;
   v_unlocked_clues jsonb := '[]'::jsonb;
+  v_game_status text := 'running';
 BEGIN
+  SELECT COALESCE(
+    status,
+    CASE
+      WHEN is_final_unlocked THEN 'finished'
+      WHEN is_frozen THEN 'waiting'
+      ELSE 'running'
+    END
+  )
+  INTO v_game_status
+  FROM public.game_state
+  WHERE id = 1;
+
+  v_game_status := COALESCE(v_game_status, 'running');
+
   SELECT id, name, current_step, beacon_order
   INTO v_team
   FROM public.teams
@@ -395,7 +410,8 @@ BEGIN
     'activeBeacon', v_active_beacon,
     'validatedBeacons', v_validated_beacons,
     'unlockedClues', v_unlocked_clues,
-    'isCompleted', v_total_steps > 0 AND v_current_step >= v_total_steps
+    'isCompleted', v_total_steps > 0 AND v_current_step >= v_total_steps,
+    'gameStatus', v_game_status
   );
 END;
 $$;
