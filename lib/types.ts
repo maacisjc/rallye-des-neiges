@@ -39,12 +39,66 @@ export type AdminClue = {
   content: string;
 };
 
+export type GameStatus = 'waiting' | 'running' | 'finished';
+
+export type GameState = {
+  status: GameStatus;
+  updated_at: string | null;
+};
+
 export type AdminTeam = {
   id: string;
   name: string;
   current_step: number;
   beacon_order: string[];
   created_at: string;
+  started_at?: string | null;
+  last_scan_at?: string | null;
+  last_beacon_name?: string | null;
+  last_beacon_validated_by_admin?: boolean;
+  scans_count?: number;
+};
+
+export type AdminTeamScan = {
+  id: string;
+  beacon_id: string | null;
+  beacon_name: string;
+  step_number: number | null;
+  scanned_at: string;
+  validated_by_admin: boolean;
+  admin_note: string | null;
+};
+
+export type AdminTeamRouteItem = {
+  step_number: number;
+  beacon_id: string;
+  beacon_name: string;
+  latitude: number | null;
+  longitude: number | null;
+  status: 'validated' | 'current' | 'upcoming';
+  scanned_at: string | null;
+  validated_by_admin: boolean;
+};
+
+export type AdminTeamDetailResponse = {
+  team: {
+    id: string;
+    name: string;
+    current_step: number;
+    total_steps: number;
+    created_at: string;
+    is_completed: boolean;
+    active_beacon_name: string | null;
+  };
+  stats: {
+    started_at: string | null;
+    last_scan_at: string | null;
+    total_elapsed_ms: number | null;
+    scans_count: number;
+  };
+  route: AdminTeamRouteItem[];
+  scans: AdminTeamScan[];
+  unlockedClues: UnlockedClue[];
 };
 
 export type AdminGpsAlert = {

@@ -8,12 +8,41 @@ import {
   getClientIp,
   getServiceSupabase,
   getSessionCookieOptions,
+  hasValidAdminSessionCookie,
   isAdminAuthorized,
   isSameOriginRequest,
   resetLoginRateLimit,
   verifyAdminPassword,
 } from '@/lib/server-supabase';
-import type { AdminGpsAlert } from '@/lib/types';
+import type { AdminGpsAlert, AdminTeam, GameState, GameStatus } from '@/lib/types';
+
+const VALID_GAME_STATUSES: GameStatus[] = ['waiting', 'running', 'finished'];
+
+function deriveGameState(
+  row: {
+    status?: string | null;
+    is_frozen?: boolean | null;
+    is_final_unlocked?: boolean | null;
+    updated_at?: string | null;
+  } | null
+): GameState {
+  if (!row) {
+    return { status: 'running', updated_at: null };
+  }
+  if (row.status && VALID_GAME_STATUSES.includes(row.status as GameStatus)) {
+    return {
+      status: row.status as GameStatus,
+      updated_at: row.updated_at ?? null,
+    };
+  }
+  if (row.is_final_unlocked) {
+    return { status: 'finished', updated_at: row.updated_at ?? null };
+  }
+  if (row.is_frozen) {
+    return { status: 'waiting', updated_at: row.updated_at ?? null };
+  }
+  return { status: 'running', updated_at: row.updated_at ?? null };
+}
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,8 +75,10 @@ export async function GET(req: Request) {
     const [
       { data: beacons, error: bErr },
       { data: clues, error: cErr },
-      { data: teams, error: tErr },
-      { data: alertScans, error: aErr },
+      { data: teamsRaw, error: tErr },
+      scansRes,
+      alertScansRes,
+      gameStateRes,
     ] = await Promise.all([
       supabase
         .from('beacons')
@@ -60,8 +91,11 @@ export async function GET(req: Request) {
       supabase
         .from('teams')
         .select('id, name, current_step, beacon_order, created_at')
-        .order('current_step', { ascending: false })
         .order('name', { ascending: true }),
+      supabase
+        .from('scans')
+        .select('team_id, beacon_id, step_number, scanned_at, validated_by_admin')
+        .order('scanned_at', { ascending: true }),
       supabase
         .from('scans')
         .select(
@@ -69,23 +103,28 @@ export async function GET(req: Request) {
         )
         .eq('gps_alert', true)
         .order('scanned_at', { ascending: false }),
+      supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
     ]);
 
     if (bErr) throw bErr;
     if (cErr) throw cErr;
     if (tErr) throw tErr;
-    if (aErr && aErr.code !== '42703' && aErr.code !== 'PGRST204') {
-      throw aErr;
+    if (
+      alertScansRes.error &&
+      alertScansRes.error.code !== '42703' &&
+      alertScansRes.error.code !== 'PGRST204'
+    ) {
+      throw alertScansRes.error;
     }
 
     const teamNameMap = new Map<string, string>(
-      (teams || []).map((t) => [t.id as string, t.name as string])
+      (teamsRaw || []).map((t) => [t.id as string, t.name as string])
     );
     const beaconNameMap = new Map<string, string>(
       (beacons || []).map((b) => [b.id as string, b.name as string])
     );
 
-    const gpsAlerts: AdminGpsAlert[] = (alertScans || []).map((s) => ({
+    const gpsAlerts: AdminGpsAlert[] = (alertScansRes.data || []).map((s) => ({
       id: s.id as string,
       team_id: s.team_id as string,
       team_name: teamNameMap.get(s.team_id as string) || 'Équipe',
@@ -100,11 +139,107 @@ export async function GET(req: Request) {
       gps_alert_reason: (s.gps_alert_reason as string | null) ?? null,
     }));
 
+    let scans: Array<{
+      team_id: string;
+      beacon_id: string | null;
+      step_number: number | null;
+      scanned_at: string;
+      validated_by_admin?: boolean | null;
+    }> = [];
+
+    if (scansRes.error) {
+      if (scansRes.error.code === '42703' || scansRes.error.code === 'PGRST204') {
+        const { data: basicScans, error: basicErr } = await supabase
+          .from('scans')
+          .select('team_id, beacon_id, step_number, scanned_at')
+          .order('scanned_at', { ascending: true });
+        if (basicErr) throw basicErr;
+        scans = basicScans || [];
+      } else {
+        throw scansRes.error;
+      }
+    } else {
+      scans = scansRes.data || [];
+    }
+
+    const teamScanStats = new Map<
+      string,
+      {
+        started_at: string;
+        last_scan_at: string;
+        last_beacon_name: string | null;
+        last_beacon_validated_by_admin: boolean;
+        scans_count: number;
+      }
+    >();
+
+    for (const sc of scans) {
+      const prev = teamScanStats.get(sc.team_id);
+      const beaconName = sc.beacon_id ? (beaconNameMap.get(sc.beacon_id) ?? 'Balise supprimée') : null;
+      if (!prev) {
+        teamScanStats.set(sc.team_id, {
+          started_at: sc.scanned_at,
+          last_scan_at: sc.scanned_at,
+          last_beacon_name: beaconName,
+          last_beacon_validated_by_admin: Boolean(sc.validated_by_admin),
+          scans_count: 1,
+        });
+      } else {
+        prev.scans_count += 1;
+        if (new Date(sc.scanned_at).getTime() >= new Date(prev.last_scan_at).getTime()) {
+          prev.last_scan_at = sc.scanned_at;
+          prev.last_beacon_name = beaconName;
+          prev.last_beacon_validated_by_admin = Boolean(sc.validated_by_admin);
+        }
+      }
+    }
+
+    const enrichedTeams: AdminTeam[] = (teamsRaw || []).map((t) => {
+      const st = teamScanStats.get(t.id as string);
+      return {
+        id: t.id as string,
+        name: t.name as string,
+        current_step: Number(t.current_step || 0),
+        beacon_order: Array.isArray(t.beacon_order) ? (t.beacon_order as string[]) : [],
+        created_at: t.created_at as string,
+        started_at: st?.started_at ?? null,
+        last_scan_at: st?.last_scan_at ?? null,
+        last_beacon_name: st?.last_beacon_name ?? null,
+        last_beacon_validated_by_admin: st?.last_beacon_validated_by_admin ?? false,
+        scans_count: st?.scans_count ?? 0,
+      };
+    });
+
+    // Tri automatique : les plus avancées en haut ; en cas d'égalité, l'équipe ayant validé sa dernière étape le plus tôt passe devant.
+    enrichedTeams.sort((a, b) => {
+      if (b.current_step !== a.current_step) {
+        return b.current_step - a.current_step;
+      }
+      const aTime = a.last_scan_at ? new Date(a.last_scan_at).getTime() : Number.POSITIVE_INFINITY;
+      const bTime = b.last_scan_at ? new Date(b.last_scan_at).getTime() : Number.POSITIVE_INFINITY;
+      if (aTime !== bTime) {
+        return aTime - bTime;
+      }
+      return a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' });
+    });
+
+    const gameState = gameStateRes.error
+      ? { status: 'running' as GameStatus, updated_at: null }
+      : deriveGameState(
+          (gameStateRes.data as {
+            status?: string | null;
+            is_frozen?: boolean | null;
+            is_final_unlocked?: boolean | null;
+            updated_at?: string | null;
+          } | null) ?? null
+        );
+
     return NextResponse.json({
       beacons: beacons || [],
       clues: clues || [],
-      teams: teams || [],
+      teams: enrichedTeams,
       gpsAlerts,
+      gameState,
     });
   } catch {
     return NextResponse.json(
@@ -533,6 +668,240 @@ export async function POST(req: Request) {
       });
     }
 
+    if (body.action === 'reset_team') {
+      if (!hasValidAdminSessionCookie(req)) {
+        return NextResponse.json({ error: 'Cookie de session admin requis.' }, { status: 401 });
+      }
+      const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+      if (!teamId || !UUID_REGEX.test(teamId)) {
+        return NextResponse.json({ error: "ID d'équipe invalide." }, { status: 400 });
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('reset_team_progress', {
+        p_team_id: teamId,
+      });
+
+      if (!rpcErr && rpcData) {
+        const result = rpcData as {
+          status?: number;
+          error?: string;
+          teamId?: string;
+          teamName?: string;
+          deletedScans?: number;
+        };
+        if (result.status && result.status !== 200) {
+          return NextResponse.json(
+            { error: result.error || 'Réinitialisation refusée.' },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          teamId: result.teamId ?? teamId,
+          teamName: result.teamName ?? '',
+          deletedScans: result.deletedScans ?? 0,
+        });
+      }
+
+      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+        throw rpcErr;
+      }
+
+      const { data: existingTeam, error: findErr } = await supabase
+        .from('teams')
+        .select('id, name')
+        .eq('id', teamId)
+        .maybeSingle();
+
+      if (findErr) throw findErr;
+      if (!existingTeam) {
+        return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+      }
+
+      const { count: scansCount } = await supabase
+        .from('scans')
+        .select('id', { count: 'exact', head: true })
+        .eq('team_id', teamId);
+
+      const { error: delErr } = await supabase.from('scans').delete().eq('team_id', teamId);
+      if (delErr) throw delErr;
+
+      const { error: updErr } = await supabase
+        .from('teams')
+        .update({ current_step: 0 })
+        .eq('id', teamId);
+      if (updErr) throw updErr;
+
+      return NextResponse.json({
+        success: true,
+        teamId: existingTeam.id,
+        teamName: existingTeam.name,
+        deletedScans: scansCount ?? 0,
+      });
+    }
+
+    if (body.action === 'reset_game') {
+      if (!hasValidAdminSessionCookie(req)) {
+        return NextResponse.json({ error: 'Cookie de session admin requis.' }, { status: 401 });
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('reset_all_teams_progress');
+
+      if (!rpcErr && rpcData) {
+        const result = rpcData as {
+          status?: number;
+          error?: string;
+          resetTeams?: number;
+          deletedScans?: number;
+          gameStatus?: GameStatus;
+        };
+        if (result.status && result.status !== 200) {
+          return NextResponse.json(
+            { error: result.error || 'Réinitialisation globale refusée.' },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          resetTeams: result.resetTeams ?? 0,
+          deletedScans: result.deletedScans ?? 0,
+          gameState: { status: result.gameStatus ?? 'waiting', updated_at: new Date().toISOString() },
+        });
+      }
+
+      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883' && rpcErr.code !== '21000') {
+        throw rpcErr;
+      }
+
+      const { data: allTeams, error: listErr } = await supabase.from('teams').select('id');
+      if (listErr) throw listErr;
+      const teamIds = (allTeams || []).map((t) => t.id as string);
+
+      let deletedScans = 0;
+      if (teamIds.length > 0) {
+        const { count } = await supabase
+          .from('scans')
+          .select('id', { count: 'exact', head: true })
+          .in('team_id', teamIds);
+        deletedScans = count ?? 0;
+
+        const { error: delErr } = await supabase.from('scans').delete().in('team_id', teamIds);
+        if (delErr) throw delErr;
+
+        const { error: updErr } = await supabase
+          .from('teams')
+          .update({ current_step: 0 })
+          .in('id', teamIds);
+        if (updErr) throw updErr;
+      }
+
+      const nowIso = new Date().toISOString();
+      const { error: gsErr } = await supabase
+        .from('game_state')
+        .upsert(
+          {
+            id: 1,
+            status: 'waiting',
+            is_frozen: true,
+            is_final_unlocked: false,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+      if (gsErr && (gsErr.code === '42703' || gsErr.code === 'PGRST204')) {
+        await supabase
+          .from('game_state')
+          .upsert(
+            { id: 1, is_frozen: true, is_final_unlocked: false, updated_at: nowIso },
+            { onConflict: 'id' }
+          );
+      }
+
+      return NextResponse.json({
+        success: true,
+        resetTeams: teamIds.length,
+        deletedScans,
+        gameState: { status: 'waiting', updated_at: nowIso },
+      });
+    }
+
+    if (body.action === 'set_game_status') {
+      if (!hasValidAdminSessionCookie(req)) {
+        return NextResponse.json({ error: 'Cookie de session admin requis.' }, { status: 401 });
+      }
+      const nextStatus = typeof body.status === 'string' ? body.status.trim() : '';
+      if (!VALID_GAME_STATUSES.includes(nextStatus as GameStatus)) {
+        return NextResponse.json({ error: 'État de partie invalide.' }, { status: 400 });
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('set_game_status', {
+        p_status: nextStatus,
+      });
+
+      if (!rpcErr && rpcData) {
+        const result = rpcData as {
+          status?: number;
+          error?: string;
+          gameState?: GameState;
+        };
+        if (result.status && result.status !== 200) {
+          return NextResponse.json(
+            { error: result.error || "Impossible de modifier l'état de la partie." },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          gameState: result.gameState ?? { status: nextStatus, updated_at: new Date().toISOString() },
+        });
+      }
+
+      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+        throw rpcErr;
+      }
+
+      const nowIso = new Date().toISOString();
+      const isFrozen = nextStatus === 'waiting' || nextStatus === 'finished';
+      const isFinalUnlocked = nextStatus === 'finished';
+
+      const { error: gsErr } = await supabase
+        .from('game_state')
+        .upsert(
+          {
+            id: 1,
+            status: nextStatus,
+            is_frozen: isFrozen,
+            is_final_unlocked: isFinalUnlocked,
+            updated_at: nowIso,
+          },
+          { onConflict: 'id' }
+        );
+
+      if (gsErr) {
+        if (gsErr.code === '42703' || gsErr.code === 'PGRST204') {
+          const { error: legacyErr } = await supabase
+            .from('game_state')
+            .upsert(
+              {
+                id: 1,
+                is_frozen: isFrozen,
+                is_final_unlocked: isFinalUnlocked,
+                updated_at: nowIso,
+              },
+              { onConflict: 'id' }
+            );
+          if (legacyErr) throw legacyErr;
+        } else {
+          throw gsErr;
+        }
+      }
+
+      return NextResponse.json({
+        success: true,
+        gameState: { status: nextStatus as GameStatus, updated_at: nowIso },
+      });
+    }
+
     return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });
   } catch {
     return NextResponse.json({ error: 'Erreur serveur admin.' }, { status: 500 });
@@ -759,9 +1128,69 @@ export async function DELETE(req: Request) {
     }
 
     if (type === 'team') {
+      if (!hasValidAdminSessionCookie(req)) {
+        return NextResponse.json({ error: 'Cookie de session admin requis.' }, { status: 401 });
+      }
+      if (!UUID_REGEX.test(id)) {
+        return NextResponse.json({ error: "ID d'équipe invalide." }, { status: 400 });
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('delete_team_cascade', {
+        p_team_id: id,
+      });
+
+      if (!rpcErr && rpcData) {
+        const result = rpcData as {
+          status?: number;
+          error?: string;
+          teamId?: string;
+          teamName?: string;
+          deletedScans?: number;
+        };
+        if (result.status && result.status !== 200) {
+          return NextResponse.json(
+            { error: result.error || 'Suppression refusée.' },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          teamId: result.teamId ?? id,
+          teamName: result.teamName ?? '',
+          deletedScans: result.deletedScans ?? 0,
+        });
+      }
+
+      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+        throw rpcErr;
+      }
+
+      const { data: existing, error: findErr } = await supabase
+        .from('teams')
+        .select('id, name')
+        .eq('id', id)
+        .maybeSingle();
+      if (findErr) throw findErr;
+      if (!existing) {
+        return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+      }
+
+      const { count: scansCount } = await supabase
+        .from('scans')
+        .select('id', { count: 'exact', head: true })
+        .eq('team_id', id);
+
+      const { error: delScansErr } = await supabase.from('scans').delete().eq('team_id', id);
+      if (delScansErr) throw delScansErr;
+
       const { error } = await supabase.from('teams').delete().eq('id', id);
       if (error) throw error;
-      return NextResponse.json({ success: true });
+      return NextResponse.json({
+        success: true,
+        teamId: existing.id,
+        teamName: existing.name,
+        deletedScans: scansCount ?? 0,
+      });
     }
 
     return NextResponse.json({ error: 'Type non supporté.' }, { status: 400 });

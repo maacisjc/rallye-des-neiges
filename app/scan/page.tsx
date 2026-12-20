@@ -148,6 +148,7 @@ function ScanProcessor() {
   const [status, setStatus] = useState<
     'validating' | 'auth_required' | 'success' | 'error' | 'offline'
   >('validating');
+  const [errorHeading, setErrorHeading] = useState('❌ Scan refusé');
   const [message, setMessage] = useState('Vérification de la balise en cours...');
   const [result, setResult] = useState<ScanSuccessData | null>(null);
 
@@ -184,8 +185,16 @@ function ScanProcessor() {
 
       if (!res.ok) {
         removeOfflineScan(token, activeTeamId);
+        const errMsg = data.error || 'Validation refusée.';
+        if (res.status === 423) {
+          setErrorHeading(
+            errMsg.includes('terminé') ? '🏁 Rallye terminé' : '⏸️ Rallye en attente'
+          );
+        } else {
+          setErrorHeading('❌ Scan refusé');
+        }
         setStatus('error');
-        setMessage(data.error || 'Validation refusée.');
+        setMessage(errMsg);
         return;
       }
 
@@ -260,7 +269,7 @@ function ScanProcessor() {
           {status === 'auth_required' && '🔐 Connexion requise'}
           {status === 'success' && '🎉 BALISE VALIDÉE !'}
           {status === 'offline' && '📶 Hors-Ligne (Sauvegardé)'}
-          {status === 'error' && '❌ Scan refusé'}
+          {status === 'error' && errorHeading}
         </h1>
 
         <p className="text-slate-700 text-base font-bold">{message}</p>

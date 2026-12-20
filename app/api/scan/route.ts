@@ -28,6 +28,22 @@ function parseFiniteNumber(val: unknown): number | null {
   return null;
 }
 
+function resolveGameStatus(
+  row: {
+    status?: string | null;
+    is_frozen?: boolean | null;
+    is_final_unlocked?: boolean | null;
+  } | null
+): 'waiting' | 'running' | 'finished' {
+  if (!row) return 'running';
+  if (row.status === 'waiting' || row.status === 'running' || row.status === 'finished') {
+    return row.status;
+  }
+  if (row.is_final_unlocked) return 'finished';
+  if (row.is_frozen) return 'waiting';
+  return 'running';
+}
+
 export async function POST(req: Request) {
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
@@ -67,6 +83,37 @@ export async function POST(req: Request) {
       geoInput && typeof geoInput.status === 'string' ? geoInput.status.slice(0, 32) : null;
 
     const supabase = getServiceSupabase();
+
+    // 0. Contrôle global de l'état de la partie avant toute validation de balise
+    const { data: gameStateRow, error: gsErr } = await supabase
+      .from('game_state')
+      .select('*')
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (!gsErr && gameStateRow) {
+      const gameStatus = resolveGameStatus(
+        gameStateRow as {
+          status?: string | null;
+          is_frozen?: boolean | null;
+          is_final_unlocked?: boolean | null;
+        }
+      );
+
+      if (gameStatus === 'waiting') {
+        return NextResponse.json(
+          { error: 'Le rallye n’a pas encore commencé.' },
+          { status: 423 }
+        );
+      }
+
+      if (gameStatus === 'finished') {
+        return NextResponse.json(
+          { error: 'Le rallye est terminé.' },
+          { status: 423 }
+        );
+      }
+    }
 
     // 1. Chemin principal : RPC PostgreSQL atomique (transaction + FOR UPDATE)
     const { data: rpcData, error: rpcErr } = await supabase.rpc('validate_beacon_scan', {
