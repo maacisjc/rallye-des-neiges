@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
+import Image from 'next/image';
 import QrScannerModal from '@/components/QrScannerModal';
 import {
   AlertTriangleIcon,
@@ -18,7 +19,6 @@ import {
   HelpCircleIcon,
   LogOutIcon,
   MapPinIcon,
-  MountainIcon,
   QrCodeIcon,
   RefreshIcon,
   TicketIcon,
@@ -428,14 +428,20 @@ function HomeContent() {
             <div className="bg-blue-700 text-white px-6 py-5 flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-100">
-                  San Sicario • Édition CSE
+                  San Sicario
                 </p>
                 <h1 className="text-2xl font-extrabold tracking-tight leading-tight mt-1">
                   Rallye des Neiges
                 </h1>
               </div>
               <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                <MountainIcon size={24} className="text-white" />
+                <Image
+                  src="/cse-logo.png"
+                  alt="Logo CSE"
+                  width={40}
+                  height={40}
+                  className="object-contain"
+                />
               </div>
             </div>
 
@@ -487,7 +493,6 @@ function HomeContent() {
                     autoComplete="username"
                     value={teamName}
                     onChange={(e) => setTeamName(e.target.value)}
-                    placeholder="Ex : Les Chamois"
                     className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-base font-medium placeholder:text-slate-400 focus:bg-white focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15 outline-none transition"
                   />
                 </div>
@@ -515,7 +520,6 @@ function HomeContent() {
                       }
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
                       className="w-full min-h-[48px] pl-4 pr-12 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-slate-900 text-base font-medium placeholder:text-slate-400 focus:bg-white focus:border-blue-700 focus:ring-2 focus:ring-blue-700/15 outline-none transition"
                     />
                     <button
@@ -639,7 +643,13 @@ function HomeContent() {
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
-                <MountainIcon size={18} />
+                <Image
+                  src="/cse-logo.png"
+                  alt="Logo CSE"
+                  width={28}
+                  height={28}
+                  className="object-contain"
+                />
               </div>
               <div className="min-w-0">
                 <h1 className="font-extrabold text-base leading-tight text-slate-900 truncate">
