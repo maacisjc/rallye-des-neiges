@@ -9,7 +9,7 @@ export default function AdminTeamDetailPage({
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
+        <div className="min-h-dvh bg-slate-950 text-white flex items-center justify-center">
           Chargement de la fiche équipe...
         </div>
       }

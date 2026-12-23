@@ -240,6 +240,7 @@ export async function GET(req: Request) {
       teams: enrichedTeams,
       gpsAlerts,
       gameState,
+      scansCount: scans.length,
     });
   } catch {
     return NextResponse.json(
@@ -394,13 +395,49 @@ export async function POST(req: Request) {
     }
 
     if (body.action === 'generate_routes') {
-      const [{ data: beacons, error: bErr }, { data: teams, error: tErr }] = await Promise.all([
+      const forceReset = body.forceReset === true;
+
+      const [
+        { data: beacons, error: bErr },
+        { data: teams, error: tErr },
+        { count: existingScansCount, error: sErr },
+        { data: gameStateRow, error: gsErr },
+      ] = await Promise.all([
         supabase.from('beacons').select('id'),
         supabase.from('teams').select('id'),
+        supabase.from('scans').select('id', { count: 'exact', head: true }),
+        supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
       ]);
 
       if (bErr) throw bErr;
       if (tErr) throw tErr;
+      if (sErr) throw sErr;
+      if (gsErr) throw gsErr;
+
+      const currentGameState = deriveGameState(
+        (gameStateRow as {
+          status?: string | null;
+          is_frozen?: boolean | null;
+          is_final_unlocked?: boolean | null;
+          updated_at?: string | null;
+        } | null) ?? null
+      );
+
+      if (!forceReset && currentGameState.status === 'running') {
+        return NextResponse.json(
+          { error: 'Impossible de régénérer les parcours pendant une partie en cours.' },
+          { status: 409 }
+        );
+      }
+
+      if (!forceReset && (existingScansCount ?? 0) > 0) {
+        return NextResponse.json(
+          {
+            error: `Impossible de régénérer les parcours : ${existingScansCount} scan(s) déjà enregistré(s).`,
+          },
+          { status: 409 }
+        );
+      }
 
       const beaconIds = (beacons || []).map((b) => b.id as string);
       const teamIds = (teams || []).map((t) => t.id as string);
@@ -433,20 +470,16 @@ export async function POST(req: Request) {
         };
       });
 
-      const { error: rpcErr } = await supabase.rpc('assign_team_routes', { p_routes: updates });
+      const { error: rpcErr } = await supabase.rpc('assign_team_routes', {
+        p_routes: updates,
+        p_force_reset: forceReset,
+      });
       if (rpcErr) {
-        if (rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883' && rpcErr.code !== '21000') {
-          throw rpcErr;
-        }
-        // Fallback si la RPC n'est pas encore déployée ou bloquée par safeupdate
-        await supabase.from('scans').delete().in('team_id', teamIds);
-        for (const item of updates) {
-          const { error: updErr } = await supabase
-            .from('teams')
-            .update({ beacon_order: item.beaconOrder, current_step: 0 })
-            .eq('id', item.teamId);
-          if (updErr) throw updErr;
-        }
+        console.error('assign_team_routes RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: rpcErr.message || 'Erreur atomique lors de la génération des parcours.' },
+          { status: 500 }
+        );
       }
 
       return NextResponse.json({
@@ -547,124 +580,40 @@ export async function POST(req: Request) {
         p_admin_note: note,
       });
 
-      if (!rpcErr && rpcData) {
-        const result = rpcData as {
-          status?: number;
-          error?: string;
-          teamId?: string;
-          teamName?: string;
-          stepNumber?: number;
-          totalSteps?: number;
-          beaconName?: string;
-          clue?: string | null;
-          isCompleted?: boolean;
-        };
-        if (result.status && result.status !== 200) {
-          return NextResponse.json(
-            { error: result.error || 'Validation manuelle refusée.' },
-            { status: result.status }
-          );
-        }
-        return NextResponse.json({
-          success: true,
-          teamId: result.teamId,
-          teamName: result.teamName,
-          stepNumber: result.stepNumber,
-          totalSteps: result.totalSteps,
-          beaconName: result.beaconName,
-          clue: result.clue ?? null,
-          isCompleted: Boolean(result.isCompleted),
-        });
-      }
-
-      // Fallback si la RPC force_advance_step n'est pas encore déployée
-      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
-        throw rpcErr;
-      }
-
-      const { data: team, error: teamErr } = await supabase
-        .from('teams')
-        .select('id, name, current_step, beacon_order')
-        .eq('id', teamId)
-        .maybeSingle();
-
-      if (teamErr) throw teamErr;
-      if (!team) {
-        return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
-      }
-
-      const beaconOrder = Array.isArray(team.beacon_order)
-        ? (team.beacon_order as string[])
-        : [];
-      const currentStep = Number(team.current_step || 0);
-
-      if (beaconOrder.length === 0) {
+      if (rpcErr || !rpcData) {
+        console.error('force_advance_step RPC error:', rpcErr);
         return NextResponse.json(
-          { error: 'Aucun parcours attribué à cette équipe.' },
-          { status: 400 }
+          { error: "Erreur serveur lors de la validation atomique de l'étape." },
+          { status: 500 }
         );
       }
 
-      if (currentStep >= beaconOrder.length) {
+      const result = rpcData as {
+        status?: number;
+        error?: string;
+        teamId?: string;
+        teamName?: string;
+        stepNumber?: number;
+        totalSteps?: number;
+        beaconName?: string;
+        clue?: string | null;
+        isCompleted?: boolean;
+      };
+      if (result.status && result.status !== 200) {
         return NextResponse.json(
-          { error: 'Parcours déjà terminé pour cette équipe.' },
-          { status: 409 }
+          { error: result.error || 'Validation manuelle refusée.' },
+          { status: result.status }
         );
       }
-
-      const expectedBeaconId = beaconOrder[currentStep];
-      const nextStep = currentStep + 1;
-
-      const { data: updatedTeam, error: updErr } = await supabase
-        .from('teams')
-        .update({ current_step: nextStep })
-        .eq('id', team.id)
-        .eq('current_step', currentStep)
-        .select('id')
-        .maybeSingle();
-
-      if (updErr) throw updErr;
-      if (!updatedTeam) {
-        return NextResponse.json(
-          { error: 'Conflit concurrent détecté, réessaie.' },
-          { status: 409 }
-        );
-      }
-
-      const { error: scanErr } = await supabase.from('scans').insert({
-        team_id: team.id,
-        beacon_id: expectedBeaconId,
-        step_number: nextStep,
-        scanned_at: new Date().toISOString(),
-        validated_by_admin: true,
-        admin_note: note,
-      });
-
-      if (scanErr && (scanErr.code === '42703' || scanErr.code === 'PGRST204')) {
-        await supabase.from('scans').insert({
-          team_id: team.id,
-          beacon_id: expectedBeaconId,
-          step_number: nextStep,
-          scanned_at: new Date().toISOString(),
-        });
-      } else if (scanErr && scanErr.code !== '23505') {
-        throw scanErr;
-      }
-
-      const [{ data: beaconRow }, { data: clueRow }] = await Promise.all([
-        supabase.from('beacons').select('name').eq('id', expectedBeaconId).maybeSingle(),
-        supabase.from('clues').select('content').eq('step_number', nextStep).maybeSingle(),
-      ]);
-
       return NextResponse.json({
         success: true,
-        teamId: team.id,
-        teamName: team.name,
-        stepNumber: nextStep,
-        totalSteps: beaconOrder.length,
-        beaconName: beaconRow?.name || 'Balise',
-        clue: clueRow?.content ?? null,
-        isCompleted: nextStep >= beaconOrder.length,
+        teamId: result.teamId,
+        teamName: result.teamName,
+        stepNumber: result.stepNumber,
+        totalSteps: result.totalSteps,
+        beaconName: result.beaconName,
+        clue: result.clue ?? null,
+        isCompleted: Boolean(result.isCompleted),
       });
     }
 
@@ -681,62 +630,32 @@ export async function POST(req: Request) {
         p_team_id: teamId,
       });
 
-      if (!rpcErr && rpcData) {
-        const result = rpcData as {
-          status?: number;
-          error?: string;
-          teamId?: string;
-          teamName?: string;
-          deletedScans?: number;
-        };
-        if (result.status && result.status !== 200) {
-          return NextResponse.json(
-            { error: result.error || 'Réinitialisation refusée.' },
-            { status: result.status }
-          );
-        }
-        return NextResponse.json({
-          success: true,
-          teamId: result.teamId ?? teamId,
-          teamName: result.teamName ?? '',
-          deletedScans: result.deletedScans ?? 0,
-        });
+      if (rpcErr || !rpcData) {
+        console.error('reset_team_progress RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: "Erreur serveur lors de la réinitialisation atomique de l'équipe." },
+          { status: 500 }
+        );
       }
 
-      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
-        throw rpcErr;
+      const result = rpcData as {
+        status?: number;
+        error?: string;
+        teamId?: string;
+        teamName?: string;
+        deletedScans?: number;
+      };
+      if (result.status && result.status !== 200) {
+        return NextResponse.json(
+          { error: result.error || 'Réinitialisation refusée.' },
+          { status: result.status }
+        );
       }
-
-      const { data: existingTeam, error: findErr } = await supabase
-        .from('teams')
-        .select('id, name')
-        .eq('id', teamId)
-        .maybeSingle();
-
-      if (findErr) throw findErr;
-      if (!existingTeam) {
-        return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
-      }
-
-      const { count: scansCount } = await supabase
-        .from('scans')
-        .select('id', { count: 'exact', head: true })
-        .eq('team_id', teamId);
-
-      const { error: delErr } = await supabase.from('scans').delete().eq('team_id', teamId);
-      if (delErr) throw delErr;
-
-      const { error: updErr } = await supabase
-        .from('teams')
-        .update({ current_step: 0 })
-        .eq('id', teamId);
-      if (updErr) throw updErr;
-
       return NextResponse.json({
         success: true,
-        teamId: existingTeam.id,
-        teamName: existingTeam.name,
-        deletedScans: scansCount ?? 0,
+        teamId: result.teamId ?? teamId,
+        teamName: result.teamName ?? '',
+        deletedScans: result.deletedScans ?? 0,
       });
     }
 
@@ -747,81 +666,32 @@ export async function POST(req: Request) {
 
       const { data: rpcData, error: rpcErr } = await supabase.rpc('reset_all_teams_progress');
 
-      if (!rpcErr && rpcData) {
-        const result = rpcData as {
-          status?: number;
-          error?: string;
-          resetTeams?: number;
-          deletedScans?: number;
-          gameStatus?: GameStatus;
-        };
-        if (result.status && result.status !== 200) {
-          return NextResponse.json(
-            { error: result.error || 'Réinitialisation globale refusée.' },
-            { status: result.status }
-          );
-        }
-        return NextResponse.json({
-          success: true,
-          resetTeams: result.resetTeams ?? 0,
-          deletedScans: result.deletedScans ?? 0,
-          gameState: { status: result.gameStatus ?? 'waiting', updated_at: new Date().toISOString() },
-        });
-      }
-
-      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883' && rpcErr.code !== '21000') {
-        throw rpcErr;
-      }
-
-      const { data: allTeams, error: listErr } = await supabase.from('teams').select('id');
-      if (listErr) throw listErr;
-      const teamIds = (allTeams || []).map((t) => t.id as string);
-
-      let deletedScans = 0;
-      if (teamIds.length > 0) {
-        const { count } = await supabase
-          .from('scans')
-          .select('id', { count: 'exact', head: true })
-          .in('team_id', teamIds);
-        deletedScans = count ?? 0;
-
-        const { error: delErr } = await supabase.from('scans').delete().in('team_id', teamIds);
-        if (delErr) throw delErr;
-
-        const { error: updErr } = await supabase
-          .from('teams')
-          .update({ current_step: 0 })
-          .in('id', teamIds);
-        if (updErr) throw updErr;
-      }
-
-      const nowIso = new Date().toISOString();
-      const { error: gsErr } = await supabase
-        .from('game_state')
-        .upsert(
-          {
-            id: 1,
-            status: 'waiting',
-            is_frozen: true,
-            is_final_unlocked: false,
-            updated_at: nowIso,
-          },
-          { onConflict: 'id' }
+      if (rpcErr || !rpcData) {
+        console.error('reset_all_teams_progress RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: 'Erreur serveur lors de la réinitialisation atomique de la partie.' },
+          { status: 500 }
         );
-      if (gsErr && (gsErr.code === '42703' || gsErr.code === 'PGRST204')) {
-        await supabase
-          .from('game_state')
-          .upsert(
-            { id: 1, is_frozen: true, is_final_unlocked: false, updated_at: nowIso },
-            { onConflict: 'id' }
-          );
       }
 
+      const result = rpcData as {
+        status?: number;
+        error?: string;
+        resetTeams?: number;
+        deletedScans?: number;
+        gameStatus?: GameStatus;
+      };
+      if (result.status && result.status !== 200) {
+        return NextResponse.json(
+          { error: result.error || 'Réinitialisation globale refusée.' },
+          { status: result.status }
+        );
+      }
       return NextResponse.json({
         success: true,
-        resetTeams: teamIds.length,
-        deletedScans,
-        gameState: { status: 'waiting', updated_at: nowIso },
+        resetTeams: result.resetTeams ?? 0,
+        deletedScans: result.deletedScans ?? 0,
+        gameState: { status: result.gameStatus ?? 'waiting', updated_at: new Date().toISOString() },
       });
     }
 
@@ -838,67 +708,28 @@ export async function POST(req: Request) {
         p_status: nextStatus,
       });
 
-      if (!rpcErr && rpcData) {
-        const result = rpcData as {
-          status?: number;
-          error?: string;
-          gameState?: GameState;
-        };
-        if (result.status && result.status !== 200) {
-          return NextResponse.json(
-            { error: result.error || "Impossible de modifier l'état de la partie." },
-            { status: result.status }
-          );
-        }
-        return NextResponse.json({
-          success: true,
-          gameState: result.gameState ?? { status: nextStatus, updated_at: new Date().toISOString() },
-        });
-      }
-
-      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
-        throw rpcErr;
-      }
-
-      const nowIso = new Date().toISOString();
-      const isFrozen = nextStatus === 'waiting' || nextStatus === 'finished';
-      const isFinalUnlocked = nextStatus === 'finished';
-
-      const { error: gsErr } = await supabase
-        .from('game_state')
-        .upsert(
-          {
-            id: 1,
-            status: nextStatus,
-            is_frozen: isFrozen,
-            is_final_unlocked: isFinalUnlocked,
-            updated_at: nowIso,
-          },
-          { onConflict: 'id' }
+      if (rpcErr || !rpcData) {
+        console.error('set_game_status RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: "Erreur serveur lors du changement d'état de la partie." },
+          { status: 500 }
         );
-
-      if (gsErr) {
-        if (gsErr.code === '42703' || gsErr.code === 'PGRST204') {
-          const { error: legacyErr } = await supabase
-            .from('game_state')
-            .upsert(
-              {
-                id: 1,
-                is_frozen: isFrozen,
-                is_final_unlocked: isFinalUnlocked,
-                updated_at: nowIso,
-              },
-              { onConflict: 'id' }
-            );
-          if (legacyErr) throw legacyErr;
-        } else {
-          throw gsErr;
-        }
       }
 
+      const result = rpcData as {
+        status?: number;
+        error?: string;
+        gameState?: GameState;
+      };
+      if (result.status && result.status !== 200) {
+        return NextResponse.json(
+          { error: result.error || "Impossible de modifier l'état de la partie." },
+          { status: result.status }
+        );
+      }
       return NextResponse.json({
         success: true,
-        gameState: { status: nextStatus as GameStatus, updated_at: nowIso },
+        gameState: result.gameState ?? { status: nextStatus, updated_at: new Date().toISOString() },
       });
     }
 
@@ -996,11 +827,11 @@ export async function PATCH(req: Request) {
       });
 
       if (rpcErr) {
-        if (rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') throw rpcErr;
-        const tempStep = 999999;
-        await supabase.from('clues').update({ step_number: tempStep }).eq('id', current.id);
-        await supabase.from('clues').update({ step_number: current.step_number }).eq('id', neighbor.id);
-        await supabase.from('clues').update({ step_number: neighbor.step_number }).eq('id', current.id);
+        console.error('swap_clue_steps RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: 'Erreur serveur lors du réordonnancement atomique des indices.' },
+          { status: 500 }
+        );
       }
 
       return NextResponse.json({ success: true });
@@ -1040,68 +871,21 @@ export async function DELETE(req: Request) {
         p_beacon_id: id,
       });
 
-      if (!rpcErr && rpcData) {
-        const result = rpcData as { status?: number; error?: string };
-        if (result.status && result.status !== 200) {
-          return NextResponse.json(
-            { error: result.error || 'Suppression impossible.' },
-            { status: result.status }
-          );
-        }
-        return NextResponse.json({ success: true });
+      if (rpcErr || !rpcData) {
+        console.error('delete_beacon_cleanly RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: 'Erreur serveur lors de la suppression atomique de la balise.' },
+          { status: 500 }
+        );
       }
 
-      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
-        throw rpcErr;
+      const result = rpcData as { status?: number; error?: string };
+      if (result.status && result.status !== 200) {
+        return NextResponse.json(
+          { error: result.error || 'Suppression impossible.' },
+          { status: result.status }
+        );
       }
-
-      // Fallback si la RPC delete_beacon_cleanly n'est pas encore déployée
-      const { data: teams } = await supabase
-        .from('teams')
-        .select('id, current_step, beacon_order');
-
-      const { error } = await supabase.from('beacons').delete().eq('id', id);
-      if (error) throw error;
-
-      for (const t of teams || []) {
-        const order = (t.beacon_order as string[]) || [];
-        const removedIndex = order.indexOf(id);
-        if (removedIndex !== -1) {
-          const removedPos = removedIndex + 1;
-          const oldStep = Number(t.current_step || 0);
-          const nextOrder = order.filter((bid) => bid !== id);
-          const nextStep =
-            removedPos <= oldStep
-              ? Math.max(0, oldStep - 1)
-              : Math.min(Math.max(oldStep, 0), nextOrder.length);
-
-          if (removedPos <= oldStep) {
-            const { data: teamScans } = await supabase
-              .from('scans')
-              .select('id, step_number')
-              .eq('team_id', t.id)
-              .order('step_number', { ascending: true });
-
-            for (const s of teamScans || []) {
-              const sStep = Number(s.step_number || 0);
-              if (sStep === removedPos) {
-                await supabase.from('scans').delete().eq('id', s.id);
-              } else if (sStep > removedPos) {
-                await supabase
-                  .from('scans')
-                  .update({ step_number: sStep - 1 })
-                  .eq('id', s.id);
-              }
-            }
-          }
-
-          await supabase
-            .from('teams')
-            .update({ beacon_order: nextOrder, current_step: nextStep })
-            .eq('id', t.id);
-        }
-      }
-
       return NextResponse.json({ success: true });
     }
 
@@ -1139,57 +923,32 @@ export async function DELETE(req: Request) {
         p_team_id: id,
       });
 
-      if (!rpcErr && rpcData) {
-        const result = rpcData as {
-          status?: number;
-          error?: string;
-          teamId?: string;
-          teamName?: string;
-          deletedScans?: number;
-        };
-        if (result.status && result.status !== 200) {
-          return NextResponse.json(
-            { error: result.error || 'Suppression refusée.' },
-            { status: result.status }
-          );
-        }
-        return NextResponse.json({
-          success: true,
-          teamId: result.teamId ?? id,
-          teamName: result.teamName ?? '',
-          deletedScans: result.deletedScans ?? 0,
-        });
+      if (rpcErr || !rpcData) {
+        console.error('delete_team_cascade RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: "Erreur serveur lors de la suppression atomique de l'équipe." },
+          { status: 500 }
+        );
       }
 
-      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
-        throw rpcErr;
+      const result = rpcData as {
+        status?: number;
+        error?: string;
+        teamId?: string;
+        teamName?: string;
+        deletedScans?: number;
+      };
+      if (result.status && result.status !== 200) {
+        return NextResponse.json(
+          { error: result.error || 'Suppression refusée.' },
+          { status: result.status }
+        );
       }
-
-      const { data: existing, error: findErr } = await supabase
-        .from('teams')
-        .select('id, name')
-        .eq('id', id)
-        .maybeSingle();
-      if (findErr) throw findErr;
-      if (!existing) {
-        return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
-      }
-
-      const { count: scansCount } = await supabase
-        .from('scans')
-        .select('id', { count: 'exact', head: true })
-        .eq('team_id', id);
-
-      const { error: delScansErr } = await supabase.from('scans').delete().eq('team_id', id);
-      if (delScansErr) throw delScansErr;
-
-      const { error } = await supabase.from('teams').delete().eq('id', id);
-      if (error) throw error;
       return NextResponse.json({
         success: true,
-        teamId: existing.id,
-        teamName: existing.name,
-        deletedScans: scansCount ?? 0,
+        teamId: result.teamId ?? id,
+        teamName: result.teamName ?? '',
+        deletedScans: result.deletedScans ?? 0,
       });
     }
 

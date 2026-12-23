@@ -3,6 +3,7 @@ import {
   TEAM_COOKIE_NAME,
   checkLoginRateLimit,
   createTeamSessionToken,
+  escapeLikePattern,
   getClientIp,
   getServiceSupabase,
   getSessionCookieOptions,
@@ -73,10 +74,11 @@ export async function POST(req: Request) {
     const supabase = getServiceSupabase();
 
     if (mode === 'register') {
+      const escapedName = escapeLikePattern(name);
       const { data: existing } = await supabase
         .from('teams')
         .select('id')
-        .ilike('name', name)
+        .ilike('name', escapedName)
         .maybeSingle();
 
       if (existing) {
@@ -117,10 +119,11 @@ export async function POST(req: Request) {
     }
 
     // Mode login
+    const escapedName = escapeLikePattern(name);
     const { data: team, error: fetchErr } = await supabase
       .from('teams')
       .select('id, name, password')
-      .ilike('name', name)
+      .ilike('name', escapedName)
       .maybeSingle();
 
     if (fetchErr || !team || !verifyPassword(password, team.password)) {

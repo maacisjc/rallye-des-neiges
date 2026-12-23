@@ -44,6 +44,8 @@ type ScanRow = {
   distance_meters: number | null;
   gps_alert: boolean;
   gps_alert_reason: string | null;
+  client_id?: string | null;
+  server_received_at?: string;
 };
 
 type MockTables = {
@@ -120,11 +122,20 @@ export function evaluateScanGps(params: {
     !Number.isNaN(beaconLng)
   ) {
     const distanceMeters = getDistanceMeters(scanLat, scanLng, beaconLat, beaconLng);
-    const safeAccuracy =
+    const rawAccuracy =
       scanAccuracy !== null && !Number.isNaN(scanAccuracy) && scanAccuracy > 0
         ? Math.round(scanAccuracy)
         : 0;
-    const thresholdMeters = 200 + safeAccuracy;
+    const accuracyBonus = Math.min(rawAccuracy, 250);
+    const thresholdMeters = 200 + accuracyBonus;
+
+    if (scanAccuracy !== null && !Number.isNaN(scanAccuracy) && scanAccuracy > 250) {
+      return {
+        distanceMeters,
+        gpsAlert: true,
+        gpsAlertReason: `Précision GPS faible : ±${rawAccuracy} m (plafond 250 m), distance ${distanceMeters} m`,
+      };
+    }
 
     if (distanceMeters > thresholdMeters) {
       return {
@@ -138,6 +149,14 @@ export function evaluateScanGps(params: {
       distanceMeters,
       gpsAlert: false,
       gpsAlertReason: null,
+    };
+  }
+
+  if (scanAccuracy !== null && !Number.isNaN(scanAccuracy) && scanAccuracy > 250) {
+    return {
+      distanceMeters: null,
+      gpsAlert: true,
+      gpsAlertReason: `Précision GPS faible : ±${Math.round(scanAccuracy)} m (plafond 250 m)`,
     };
   }
 
@@ -559,6 +578,7 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
         ? params.p_scan_accuracy
         : null;
     const gpsStatus = typeof params.p_gps_status === 'string' ? params.p_gps_status : null;
+    const clientId = typeof params.p_client_id === 'string' ? params.p_client_id : null;
 
     const team = db.teams.find((t) => t.id === teamId);
     if (!team) {
@@ -572,6 +592,46 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       });
     }
 
+    const orderLen = team.beacon_order.length;
+
+    if (clientId) {
+      const existingScan = db.scans.find(
+        (s) => s.team_id === team.id && s.client_id === clientId
+      );
+      if (existingScan) {
+        const existingStep = existingScan.step_number ?? 0;
+        const existingBeacon = existingScan.beacon_id
+          ? db.beacons.find((b) => b.id === existingScan.beacon_id)
+          : null;
+        const existingClue = db.clues.find((c) => c.step_number === existingStep)?.content ?? null;
+        const nextRow =
+          existingStep > 0 && existingStep < orderLen
+            ? db.beacons.find((b) => b.id === team.beacon_order[existingStep]) ?? null
+            : null;
+        return Promise.resolve({
+          data: {
+            status: 200,
+            success: true,
+            idempotent: true,
+            stepNumber: existingStep,
+            totalSteps: orderLen,
+            beaconName: existingBeacon?.name ?? 'Balise',
+            clue: existingClue,
+            nextBeacon: nextRow
+              ? {
+                  id: nextRow.id,
+                  name: nextRow.name,
+                  latitude: nextRow.latitude,
+                  longitude: nextRow.longitude,
+                }
+              : null,
+            isCompleted: existingStep >= orderLen,
+          },
+          error: null,
+        });
+      }
+    }
+
     const beacon = db.beacons.find((b) => b.token === token);
     if (!beacon) {
       return Promise.resolve({
@@ -580,7 +640,6 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       });
     }
 
-    const orderLen = team.beacon_order.length;
     if (orderLen === 0) {
       return Promise.resolve({
         data: { status: 400, error: "Aucun parcours n'a encore été généré pour ton équipe." },
@@ -631,6 +690,8 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       validated_by_admin: false,
       admin_note: null,
       scanned_at: scannedAt,
+      server_received_at: new Date().toISOString(),
+      client_id: clientId,
       scan_latitude: scanLat,
       scan_longitude: scanLng,
       scan_accuracy: scanAccuracy,
@@ -836,13 +897,13 @@ export function getSessionCookieOptions(req: Request, maxAge: number) {
     origin.startsWith('https://') ||
     referer.startsWith('https://');
 
-  return {
-    httpOnly: true,
-    sameSite: (isHttps ? 'none' : 'lax') as 'none' | 'lax',
-    secure: isHttps,
-    path: '/',
-    maxAge,
-  };
+    return {
+      httpOnly: true,
+      sameSite: 'lax' as const,
+      secure: isHttps,
+      path: '/',
+      maxAge,
+    };
 }
 
 export function isSameOriginRequest(req: Request): boolean {
@@ -1036,11 +1097,12 @@ export function hasValidAdminSessionCookie(req: Request): boolean {
   return verifyAdminSessionToken(cookieToken);
 }
 
-export function isAdminAuthorized(req: Request): boolean {
-  if (hasValidAdminSessionCookie(req)) return true;
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`);
+}
 
-  const provided = req.headers.get('x-admin-password');
-  return Boolean(provided && verifyAdminPassword(provided));
+export function isAdminAuthorized(req: Request): boolean {
+  return hasValidAdminSessionCookie(req);
 }
 
 export function hashPassword(password: string): string {

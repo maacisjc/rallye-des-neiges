@@ -4,11 +4,23 @@ import { use, useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  AlertTriangleIcon,
+  ArrowLeftIcon,
+  CheckCircleIcon,
+  RefreshIcon,
+  RotateCcwIcon,
+  ShieldAlertIcon,
+  SkipForwardIcon,
+  TrashIcon,
+  XIcon,
+} from '@/components/Icons';
+import { plural } from '@/lib/format';
+import {
   formatDateTimeFR,
   formatDurationFR,
   formatTimeShortFR,
 } from '@/lib/san-sicario';
-import type { AdminTeamDetailResponse } from '@/lib/types';
+import type { AdminTeamDetailResponse, GameStatus } from '@/lib/types';
 
 export default function AdminTeamDetailClient({
   params,
@@ -19,10 +31,14 @@ export default function AdminTeamDetailClient({
   const router = useRouter();
 
   const [detail, setDetail] = useState<AdminTeamDetailResponse | null>(null);
+  const [gameStatus, setGameStatus] = useState<GameStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{
+    text: string;
+    tone: 'success' | 'error';
+  } | null>(null);
 
   const [advancing, setAdvancing] = useState(false);
   const [resetting, setResetting] = useState(false);
@@ -34,20 +50,32 @@ export default function AdminTeamDetailClient({
       if (!silent) setRefreshing(true);
 
       try {
-        const res = await fetch(`/api/admin/teams/${encodeURIComponent(id)}`, {
-          cache: 'no-store',
-        });
+        const [detailRes, adminRes] = await Promise.all([
+          fetch(`/api/admin/teams/${encodeURIComponent(id)}`, {
+            cache: 'no-store',
+          }),
+          fetch('/api/admin', { cache: 'no-store' }).catch(() => null),
+        ]);
 
-        if (res.status === 401) {
-          router.replace('/');
+        if (detailRes.status === 401) {
+          router.replace('/admin');
           return;
         }
 
-        const data = await res.json();
-        if (!res.ok) {
+        const data = await detailRes.json().catch(() => ({}));
+        if (!detailRes.ok) {
           setError(data.error || 'Impossible de charger la fiche équipe.');
           setDetail(null);
           return;
+        }
+
+        if (adminRes && adminRes.ok) {
+          const adminData = (await adminRes.json().catch(() => null)) as {
+            gameState?: { status?: GameStatus };
+          } | null;
+          if (adminData?.gameState?.status) {
+            setGameStatus(adminData.gameState.status);
+          }
         }
 
         setError(null);
@@ -82,7 +110,7 @@ export default function AdminTeamDetailClient({
       : '';
     if (
       !window.confirm(
-        `Valider manuellement l'étape ${nextStep}/${detail.team.total_steps}${target} pour "${detail.team.name}" ?`
+        `Valider manuellement l'étape ${nextStep}/${detail.team.total_steps}${target} pour « ${detail.team.name} » ?`
       )
     ) {
       return;
@@ -100,17 +128,24 @@ export default function AdminTeamDetailClient({
           note: 'Validation manuelle admin (fiche équipe)',
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatusMsg(`❌ ${data.error || 'Validation impossible.'}`);
+        setStatusMsg({
+          text: data.error || 'Validation impossible.',
+          tone: 'error',
+        });
         return;
       }
-      setStatusMsg(
-        `⏭️ Étape ${data.stepNumber}/${data.totalSteps} (${data.beaconName}) validée !`
-      );
+      setStatusMsg({
+        text: `Étape ${data.stepNumber}/${data.totalSteps} (${data.beaconName}) validée.`,
+        tone: 'success',
+      });
       await loadDetail({ silent: true });
     } catch {
-      setStatusMsg('❌ Erreur réseau lors de la validation.');
+      setStatusMsg({
+        text: 'Erreur réseau lors de la validation.',
+        tone: 'error',
+      });
     } finally {
       setAdvancing(false);
     }
@@ -120,7 +155,7 @@ export default function AdminTeamDetailClient({
     if (!detail) return;
     if (
       !window.confirm(
-        `Réinitialiser la progression de "${detail.team.name}" à 0 et supprimer ses scans ? Les autres équipes ne seront pas touchées.`
+        `Réinitialiser la progression de « ${detail.team.name} » à 0 et supprimer ses scans ? Les autres équipes ne seront pas touchées.`
       )
     ) {
       return;
@@ -137,17 +172,24 @@ export default function AdminTeamDetailClient({
           teamId: detail.team.id,
         }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatusMsg(`❌ ${data.error || 'Réinitialisation impossible.'}`);
+        setStatusMsg({
+          text: data.error || 'Réinitialisation impossible.',
+          tone: 'error',
+        });
         return;
       }
-      setStatusMsg(
-        `↺ Progression remise à 0 (${data.deletedScans ?? 0} scan(s) supprimé(s)).`
-      );
+      setStatusMsg({
+        text: `Progression remise à 0 (${plural(Number(data.deletedScans ?? 0), 'scan supprimé', 'scans supprimés')}).`,
+        tone: 'success',
+      });
       await loadDetail({ silent: true });
     } catch {
-      setStatusMsg('❌ Erreur réseau lors de la réinitialisation.');
+      setStatusMsg({
+        text: 'Erreur réseau lors de la réinitialisation.',
+        tone: 'error',
+      });
     } finally {
       setResetting(false);
     }
@@ -157,7 +199,7 @@ export default function AdminTeamDetailClient({
     if (!detail) return;
     if (
       !window.confirm(
-        `Supprimer DÉFINITIVEMENT l'équipe "${detail.team.name}" et tous ses scans associés ? Cette action est irréversible.`
+        `Supprimer DÉFINITIVEMENT l'équipe « ${detail.team.name} » et tous ses scans associés ? Cette action est irréversible.`
       )
     ) {
       return;
@@ -169,45 +211,84 @@ export default function AdminTeamDetailClient({
       const res = await fetch(`/api/admin/teams/${encodeURIComponent(detail.team.id)}`, {
         method: 'DELETE',
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatusMsg(`❌ ${data.error || 'Suppression impossible.'}`);
+        setStatusMsg({
+          text: data.error || 'Suppression impossible.',
+          tone: 'error',
+        });
         setDeleting(false);
         return;
       }
       router.replace('/admin');
     } catch {
-      setStatusMsg('❌ Erreur réseau lors de la suppression.');
+      setStatusMsg({
+        text: 'Erreur réseau lors de la suppression.',
+        tone: 'error',
+      });
       setDeleting(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center">
-        Chargement de la fiche équipe...
+      <div className="min-h-dvh bg-slate-950 text-slate-300 flex items-center justify-center gap-2.5 text-sm font-semibold">
+        <RefreshIcon size={18} className="animate-spin text-blue-400" />
+        Chargement de la fiche équipe…
       </div>
     );
   }
 
+  const teamStatusLabel =
+    detail && detail.team.total_steps === 0
+      ? 'Pas commencé (sans parcours)'
+      : detail?.team.is_completed
+        ? 'Terminé'
+        : detail && detail.team.current_step === 0
+          ? 'Pas commencé'
+          : 'En course';
+
+  const teamStatusClass =
+    detail && detail.team.is_completed
+      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+      : detail && detail.team.current_step > 0
+        ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+        : 'bg-slate-900 border-slate-700 text-slate-300';
+
+  const gameStatusBadge =
+    gameStatus === 'waiting'
+      ? {
+          label: 'Partie : En attente',
+          className: 'bg-amber-500/15 border-amber-500/40 text-amber-300',
+        }
+      : gameStatus === 'finished'
+        ? {
+            label: 'Partie : Terminée',
+            className: 'bg-slate-800 border-slate-600 text-slate-200',
+          }
+        : gameStatus === 'running'
+          ? {
+              label: 'Partie : En cours',
+              className: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300',
+            }
+          : null;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-white pb-16">
-      <header className="sticky top-0 z-50 w-full bg-slate-900/95 backdrop-blur border-b border-slate-800 px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))]">
+    <div className="min-h-dvh bg-slate-950 text-white pb-[max(4rem,env(safe-area-inset-bottom))]">
+      <header className="sticky top-0 z-40 w-full bg-slate-950/95 backdrop-blur border-b border-slate-800 px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))]">
         <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/admin"
-              className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold shrink-0"
+              className="min-h-[44px] px-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-1.5"
             >
-              ← Admin
+              <ArrowLeftIcon size={15} /> Admin
             </Link>
             <div className="min-w-0">
-              <h1 className="font-bold text-base sm:text-lg truncate">
+              <h1 className="font-extrabold text-base sm:text-lg truncate">
                 {detail ? detail.team.name : 'Fiche équipe'}
               </h1>
-              <p className="text-[11px] text-slate-400">
-                Admin — Rallye des Neiges
-              </p>
+              <p className="text-[11px] text-slate-400">Rallye des Neiges — Détail équipe</p>
             </div>
           </div>
 
@@ -215,20 +296,24 @@ export default function AdminTeamDetailClient({
             type="button"
             disabled={refreshing}
             onClick={() => void loadDetail()}
-            className="px-3 py-1.5 text-xs bg-slate-800 hover:bg-slate-700 disabled:opacity-60 rounded-lg font-medium shrink-0"
+            aria-label="Rafraîchir la fiche"
+            className="min-h-[44px] min-w-[44px] px-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-60 rounded-xl flex items-center justify-center shrink-0"
           >
-            {refreshing ? '⟳ ...' : '🔄 Rafraîchir'}
+            <RefreshIcon size={16} className={refreshing ? 'animate-spin' : ''} />
           </button>
         </div>
       </header>
 
-      <main className="max-w-3xl mx-auto p-4 space-y-6">
+      <main className="max-w-3xl mx-auto p-4 space-y-5">
         {error && (
-          <div className="bg-red-500/10 border border-red-500/40 rounded-xl p-4 text-sm text-red-200 flex items-center justify-between gap-3">
-            <span>❌ {error}</span>
+          <div className="bg-red-500/10 border border-red-500/40 rounded-2xl p-4 text-sm text-red-200 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <AlertTriangleIcon size={17} className="shrink-0" />
+              <span>{error}</span>
+            </div>
             <Link
               href="/admin"
-              className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs text-white font-semibold shrink-0"
+              className="min-h-[44px] px-3.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-white font-bold shrink-0 inline-flex items-center"
             >
               Retour
             </Link>
@@ -236,50 +321,68 @@ export default function AdminTeamDetailClient({
         )}
 
         {statusMsg && (
-          <div className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 text-sm text-slate-200 flex justify-between items-center gap-3">
-            <span>{statusMsg}</span>
+          <div
+            role="status"
+            className={`rounded-2xl px-4 py-3 text-sm flex justify-between items-center gap-3 border ${
+              statusMsg.tone === 'error'
+                ? 'bg-red-500/10 border-red-500/40 text-red-200'
+                : 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200'
+            }`}
+          >
+            <div className="flex items-center gap-2">
+              {statusMsg.tone === 'success' ? (
+                <CheckCircleIcon size={16} className="shrink-0" />
+              ) : (
+                <AlertTriangleIcon size={16} className="shrink-0" />
+              )}
+              <span>{statusMsg.text}</span>
+            </div>
             <button
               type="button"
               onClick={() => setStatusMsg(null)}
-              className="text-slate-500 hover:text-white text-xs"
+              aria-label="Fermer"
+              className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center text-slate-400 hover:text-white"
             >
-              ✕
+              <XIcon size={15} />
             </button>
           </div>
         )}
 
         {detail && (
           <>
-            {/* STATUT GLOBAL */}
-            <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+            {/* STATUT ÉQUIPE */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold">Statut global</h2>
-                <span
-                  className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${
-                    detail.team.total_steps === 0
-                      ? 'bg-slate-900 border-slate-700 text-slate-400'
-                      : detail.team.is_completed
-                        ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                        : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
-                  }`}
-                >
-                  {detail.team.total_steps === 0
-                    ? 'Parcours non généré'
-                    : detail.team.is_completed
-                      ? '✅ Terminé'
-                      : '⛷️ En cours'}
-                </span>
+                <h2 className="text-lg font-bold">Statut équipe</h2>
+                <div className="flex flex-wrap items-center gap-2">
+                  {gameStatusBadge && (
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${gameStatusBadge.className}`}
+                    >
+                      {gameStatusBadge.label}
+                    </span>
+                  )}
+                  <span
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${teamStatusClass}`}
+                  >
+                    {teamStatusLabel}
+                  </span>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <p className="text-[10px] uppercase text-slate-400">Progression</p>
-                  <p className="text-lg font-extrabold text-white mt-0.5">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                    Progression
+                  </p>
+                  <p className="text-lg font-extrabold text-white mt-0.5 tabular-nums">
                     {detail.team.current_step} / {detail.team.total_steps}
                   </p>
                 </div>
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <p className="text-[10px] uppercase text-slate-400">Balise cible</p>
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                    Balise cible
+                  </p>
                   <p className="text-sm font-bold text-orange-300 mt-1 truncate">
                     {detail.team.is_completed
                       ? 'Toutes validées'
@@ -287,14 +390,18 @@ export default function AdminTeamDetailClient({
                   </p>
                 </div>
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <p className="text-[10px] uppercase text-slate-400">Départ (1er scan)</p>
-                  <p className="text-sm font-bold text-slate-100 mt-1">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                    Départ (1er scan)
+                  </p>
+                  <p className="text-sm font-bold text-slate-100 mt-1 tabular-nums">
                     {detail.stats.started_at ? formatTimeShortFR(detail.stats.started_at) : '—'}
                   </p>
                 </div>
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
-                  <p className="text-[10px] uppercase text-slate-400">Temps écoulé</p>
-                  <p className="text-sm font-bold text-emerald-300 mt-1">
+                  <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
+                    Temps écoulé
+                  </p>
+                  <p className="text-sm font-bold text-emerald-300 mt-1 tabular-nums">
                     {formatDurationFR(detail.stats.total_elapsed_ms)}
                   </p>
                 </div>
@@ -316,40 +423,24 @@ export default function AdminTeamDetailClient({
                 </div>
               )}
 
-              {/* Actions rapides */}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                {detail.team.total_steps > 0 && !detail.team.is_completed && (
+              {detail.team.total_steps > 0 && !detail.team.is_completed && (
+                <div className="pt-1">
                   <button
                     type="button"
                     disabled={advancing}
                     onClick={() => void handleForceAdvance()}
-                    className="px-3.5 py-2 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition"
+                    className="min-h-[46px] px-4 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
                   >
-                    {advancing ? 'Validation...' : "⏭️ Valider l'étape suivante"}
+                    <SkipForwardIcon size={16} />
+                    {advancing ? 'Validation…' : "Valider l'étape suivante"}
                   </button>
-                )}
-                <button
-                  type="button"
-                  disabled={resetting}
-                  onClick={() => void handleResetTeam()}
-                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-xl text-xs font-bold transition"
-                >
-                  {resetting ? 'Réinitialisation...' : '↺ Réinitialiser la progression'}
-                </button>
-                <button
-                  type="button"
-                  disabled={deleting}
-                  onClick={() => void handleDeleteTeam()}
-                  className="px-3.5 py-2 bg-red-500/15 hover:bg-red-500/25 disabled:opacity-50 border border-red-500/40 text-red-200 rounded-xl text-xs font-bold transition"
-                >
-                  {deleting ? 'Suppression...' : "🗑️ Supprimer l'équipe"}
-                </button>
-              </div>
+                </div>
+              )}
             </section>
 
             {/* ORDRE COMPLET DU PARCOURS */}
-            <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
-              <h2 className="text-lg font-bold">
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 className="text-base font-bold tabular-nums">
                 Ordre du parcours ({detail.route.length})
               </h2>
               {detail.route.length === 0 ? (
@@ -364,13 +455,13 @@ export default function AdminTeamDetailClient({
                       className="px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-sm"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="text-xs font-mono text-slate-400 w-7 shrink-0">
-                          #{item.step_number}
+                        <span className="text-xs font-mono text-slate-400 w-8 shrink-0 tabular-nums">
+                          #{String(item.step_number).padStart(2, '0')}
                         </span>
                         <div className="min-w-0">
                           <p className="font-semibold text-white truncate">{item.beacon_name}</p>
                           {item.scanned_at && (
-                            <p className="text-[11px] text-slate-400">
+                            <p className="text-[11px] text-slate-400 tabular-nums">
                               Validée à {formatTimeShortFR(item.scanned_at)}
                               {item.validated_by_admin && (
                                 <span className="ml-1 text-amber-400">(admin)</span>
@@ -402,8 +493,8 @@ export default function AdminTeamDetailClient({
             </section>
 
             {/* HISTORIQUE CHRONOLOGIQUE DES SCANS */}
-            <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
-              <h2 className="text-lg font-bold">
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 className="text-base font-bold tabular-nums">
                 Historique des scans ({detail.scans.length})
               </h2>
               {detail.scans.length === 0 ? (
@@ -418,11 +509,11 @@ export default function AdminTeamDetailClient({
                       className="px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm"
                     >
                       <div className="min-w-0">
-                        <p className="font-semibold text-white">
+                        <p className="font-semibold text-white tabular-nums">
                           {sc.step_number ? `Étape ${sc.step_number} — ` : ''}
                           {sc.beacon_name}
                         </p>
-                        <p className="text-xs font-mono text-slate-400">
+                        <p className="text-xs font-mono text-slate-400 tabular-nums">
                           {formatDateTimeFR(sc.scanned_at)}
                         </p>
                         {sc.validated_by_admin && sc.admin_note && (
@@ -450,8 +541,8 @@ export default function AdminTeamDetailClient({
             </section>
 
             {/* INDICES DÉBLOQUÉS */}
-            <section className="bg-slate-900/60 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
-              <h2 className="text-lg font-bold">
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <h2 className="text-base font-bold tabular-nums">
                 Indices débloqués ({detail.unlockedClues.length})
               </h2>
               {detail.unlockedClues.length === 0 ? (
@@ -465,14 +556,49 @@ export default function AdminTeamDetailClient({
                       key={clue.step_number}
                       className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2"
                     >
-                      <span className="text-xs font-bold text-amber-400 shrink-0 w-20">
-                        Indice {clue.step_number}
+                      <span className="text-xs font-extrabold text-orange-400 shrink-0 w-24 tabular-nums">
+                        INDICE #{String(clue.step_number).padStart(2, '0')}
                       </span>
                       <p className="text-sm text-slate-200">{clue.content}</p>
                     </div>
                   ))}
                 </div>
               )}
+            </section>
+
+            {/* ZONE DANGER ÉQUIPE (actions destructives séparées) */}
+            <section className="bg-red-950/20 border border-red-500/30 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div className="flex items-start gap-2.5">
+                <ShieldAlertIcon size={19} className="text-red-400 shrink-0 mt-0.5" />
+                <div>
+                  <h2 className="text-sm font-bold text-red-200 uppercase tracking-wider">
+                    Zone danger équipe
+                  </h2>
+                  <p className="text-xs text-red-200/75 mt-0.5">
+                    Actions réservées au dépannage ou au nettoyage avant la course.
+                  </p>
+                </div>
+              </div>
+              <div className="flex flex-wrap gap-2.5">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void handleResetTeam()}
+                  className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition inline-flex items-center gap-2"
+                >
+                  <RotateCcwIcon size={15} />
+                  {resetting ? 'Réinitialisation…' : 'Réinitialiser la progression'}
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => void handleDeleteTeam()}
+                  className="min-h-[46px] px-4 bg-red-600/20 hover:bg-red-600/35 disabled:opacity-50 border border-red-500/50 text-red-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-2"
+                >
+                  <TrashIcon size={15} />
+                  {deleting ? 'Suppression…' : "Supprimer l'équipe"}
+                </button>
+              </div>
             </section>
           </>
         )}

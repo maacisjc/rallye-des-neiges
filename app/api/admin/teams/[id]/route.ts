@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { getServiceSupabase, hasValidAdminSessionCookie } from '@/lib/server-supabase';
+import {
+  getServiceSupabase,
+  hasValidAdminSessionCookie,
+  isSameOriginRequest,
+} from '@/lib/server-supabase';
 import type {
   AdminTeamDetailResponse,
   AdminTeamRouteItem,
@@ -235,6 +239,9 @@ export async function DELETE(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
+  }
   if (!hasValidAdminSessionCookie(req)) {
     return NextResponse.json({ error: 'Session admin requise.' }, { status: 401 });
   }
@@ -252,61 +259,29 @@ export async function DELETE(
       p_team_id: teamId,
     });
 
-    if (!rpcErr && rpcData) {
-      const result = rpcData as DeleteTeamRpcResult;
-      if (result.status && result.status !== 200) {
-        return NextResponse.json(
-          { error: result.error || 'Suppression impossible.' },
-          { status: result.status }
-        );
-      }
-      return NextResponse.json({
-        success: true,
-        teamId: result.teamId ?? teamId,
-        teamName: result.teamName ?? '',
-        deletedScans: result.deletedScans ?? 0,
-      });
+    if (rpcErr || !rpcData) {
+      console.error('delete_team_cascade RPC error:', rpcErr);
+      return NextResponse.json(
+        { error: "Erreur lors de la suppression atomique de l'équipe." },
+        { status: 500 }
+      );
     }
 
-    if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
-      throw rpcErr;
+    const result = rpcData as DeleteTeamRpcResult;
+    if (result.status && result.status !== 200) {
+      return NextResponse.json(
+        { error: result.error || 'Suppression impossible.' },
+        { status: result.status }
+      );
     }
-
-    const { data: existing, error: findErr } = await supabase
-      .from('teams')
-      .select('id, name')
-      .eq('id', teamId)
-      .maybeSingle();
-
-    if (findErr) throw findErr;
-    if (!existing) {
-      return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
-    }
-
-    const { count: scansCount } = await supabase
-      .from('scans')
-      .select('id', { count: 'exact', head: true })
-      .eq('team_id', teamId);
-
-    const { error: delScansErr } = await supabase
-      .from('scans')
-      .delete()
-      .eq('team_id', teamId);
-    if (delScansErr) throw delScansErr;
-
-    const { error: delTeamErr } = await supabase
-      .from('teams')
-      .delete()
-      .eq('id', teamId);
-    if (delTeamErr) throw delTeamErr;
-
     return NextResponse.json({
       success: true,
-      teamId: existing.id,
-      teamName: existing.name,
-      deletedScans: scansCount ?? 0,
+      teamId: result.teamId ?? teamId,
+      teamName: result.teamName ?? '',
+      deletedScans: result.deletedScans ?? 0,
     });
-  } catch {
+  } catch (err) {
+    console.error('DELETE /api/admin/teams/[id] error:', err);
     return NextResponse.json(
       { error: "Erreur lors de la suppression de l'équipe." },
       { status: 500 }

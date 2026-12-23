@@ -3,6 +3,8 @@
 import { useEffect, useState } from 'react';
 import Image from 'next/image';
 import QRCode from 'qrcode';
+import { PrinterIcon, XIcon } from '@/components/Icons';
+import { formatShortToken, plural } from '@/lib/format';
 import type { AdminBeacon } from '@/lib/types';
 
 interface AdminQrPrintSheetProps {
@@ -35,8 +37,8 @@ export default function AdminQrPrintSheet({
           beacons.map(async (b) => {
             const url = `${cleanBase}/scan?token=${encodeURIComponent(b.token)}`;
             const dataUrl = await QRCode.toDataURL(url, {
-              width: 360,
-              margin: 2,
+              width: 400,
+              margin: 4,
               errorCorrectionLevel: 'M',
               color: { dark: '#0f172a', light: '#ffffff' },
             });
@@ -71,11 +73,13 @@ export default function AdminQrPrintSheet({
       <div className="print:hidden max-w-4xl mx-auto mb-5 bg-slate-900 border border-slate-700 rounded-2xl p-4 space-y-3 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h3 className="font-bold text-base sm:text-lg text-white">
-              🖨️ Planche A4 — QR Codes ({beacons.length} balise{beacons.length > 1 ? 's' : ''})
+            <h3 className="font-bold text-base sm:text-lg text-white flex items-center gap-2 tabular-nums">
+              <PrinterIcon size={19} className="text-indigo-400" />
+              Planche A4 — QR Codes ({plural(beacons.length, 'balise')})
             </h3>
-            <p className="text-xs text-slate-400">
-              Aperçu prêt à imprimer en A4 et découper/plastifier. Les boutons disparaissent automatiquement à l&apos;impression.
+            <p className="text-xs text-slate-400 mt-0.5">
+              Quiet zone élargie pour une découpe et plastification fiables. Les boutons sont
+              masqués à l&apos;impression.
             </p>
           </div>
           <div className="flex items-center gap-2">
@@ -83,22 +87,23 @@ export default function AdminQrPrintSheet({
               type="button"
               disabled={!allReady || generating}
               onClick={handlePrint}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition"
+              className="min-h-[44px] px-4 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-1.5"
             >
-              {generating ? 'Génération...' : '🖨️ Imprimer / Enregistrer PDF'}
+              <PrinterIcon size={15} />
+              {generating ? 'Génération…' : 'Imprimer / PDF'}
             </button>
             <button
               type="button"
               onClick={onClose}
-              className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs sm:text-sm font-semibold"
+              className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center gap-1"
             >
-              Fermer
+              <XIcon size={15} /> Fermer
             </button>
           </div>
         </div>
 
         <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-          <label className="text-[11px] uppercase text-slate-400 shrink-0">
+          <label className="text-[11px] uppercase tracking-wider text-slate-400 shrink-0">
             URL de base :
           </label>
           <input
@@ -106,7 +111,7 @@ export default function AdminQrPrintSheet({
             value={baseUrl}
             onChange={(e) => setCustomBaseUrl(e.target.value)}
             placeholder="https://mon-domaine.vercel.app"
-            className="flex-1 px-3 py-1.5 rounded-lg bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200 focus:border-indigo-500 outline-none"
+            className="flex-1 min-h-[44px] px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-mono text-slate-200 focus:border-indigo-500 outline-none"
           />
         </div>
       </div>
@@ -117,8 +122,9 @@ export default function AdminQrPrintSheet({
           <h2 className="text-lg font-extrabold tracking-tight text-slate-900">
             Rallye des Neiges — San Sicario
           </h2>
-          <p className="text-[11px] text-slate-500">
-            Planche QR Codes de secours ({beacons.length} balise{beacons.length > 1 ? 's' : ''}) — À imprimer et plastifier
+          <p className="text-[11px] text-slate-500 tabular-nums">
+            Planche QR Codes de secours ({plural(beacons.length, 'balise')}) — À imprimer et
+            plastifier
           </p>
         </div>
 
@@ -130,36 +136,43 @@ export default function AdminQrPrintSheet({
           <div className="qr-print-grid grid grid-cols-1 sm:grid-cols-2 gap-5">
             {beacons.map((b, idx) => {
               const dataUrl = qrMap[b.id];
+              const shortRef = formatShortToken(b.token, 8);
               return (
                 <div
                   key={b.id}
-                  className="qr-print-card border-2 border-dashed border-slate-300 rounded-xl p-4 flex flex-col items-center justify-between text-center bg-white"
+                  className="qr-print-card border-2 border-dashed border-slate-300 rounded-xl p-5 flex flex-col items-center justify-between text-center bg-white"
                 >
-                  <div className="w-full flex items-center justify-between text-[10px] uppercase tracking-wider font-bold text-slate-500 mb-2">
-                    <span>Balise #{idx + 1}</span>
+                  <div className="w-full flex items-center justify-between text-[10px] uppercase tracking-wider font-bold text-slate-500 mb-3 tabular-nums">
+                    <span>Balise #{String(idx + 1).padStart(2, '0')}</span>
                     <span>San Sicario</span>
                   </div>
 
-                  {dataUrl ? (
-                    <Image
-                      src={dataUrl}
-                      alt={`QR Code ${b.name}`}
-                      width={210}
-                      height={210}
-                      unoptimized
-                      className="w-48 h-48 object-contain"
-                    />
-                  ) : (
-                    <div className="w-48 h-48 flex items-center justify-center text-xs text-slate-400">
-                      Chargement...
-                    </div>
-                  )}
+                  {/* Quiet zone blanche explicite */}
+                  <div className="bg-white p-3 rounded-lg">
+                    {dataUrl ? (
+                      <Image
+                        src={dataUrl}
+                        alt={`QR Code ${b.name}`}
+                        width={220}
+                        height={220}
+                        unoptimized
+                        className="w-48 h-48 object-contain"
+                      />
+                    ) : (
+                      <div className="w-48 h-48 flex items-center justify-center text-xs text-slate-400">
+                        Chargement…
+                      </div>
+                    )}
+                  </div>
 
-                  <div className="mt-2.5 w-full">
+                  <div className="mt-3 w-full space-y-1">
                     <p className="text-lg font-extrabold text-slate-900 leading-tight break-words">
                       {b.name}
                     </p>
-                    <p className="text-[9px] font-mono text-slate-500 mt-1 break-all">
+                    <p className="text-[11px] font-mono font-bold tracking-widest text-slate-600 tabular-nums">
+                      REF : {shortRef}
+                    </p>
+                    <p className="text-[9px] font-mono text-slate-400 break-all">
                       {cleanBase}/scan?token={b.token}
                     </p>
                   </div>
