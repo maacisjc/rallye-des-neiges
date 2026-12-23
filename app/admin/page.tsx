@@ -936,7 +936,7 @@ export default function AdminPage() {
     <div className="min-h-dvh bg-slate-950 text-white pb-[max(4rem,env(safe-area-inset-bottom))] print:min-h-0 print:bg-white print:pb-0">
       {/* Header sticky OLED */}
       <header
-        className={`sticky top-0 z-40 w-full bg-slate-950/95 backdrop-blur-md border-b border-slate-800 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] ${
+        className={`sticky top-0 z-40 w-full bg-slate-950 border-b border-slate-800 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] ${
           showPrintSheet ? 'print:hidden' : ''
         }`}
       >
@@ -948,10 +948,24 @@ export default function AdminPage() {
               </div>
               <div className="min-w-0">
                 <h1 className="font-extrabold text-sm sm:text-base text-white truncate">
-                  <span className="sm:hidden">Admin</span>
+                  <span className="sm:hidden inline-flex items-center gap-1">
+                    Admin
+                    <button
+                      type="button"
+                      onClick={() => setAutoRefresh((v) => !v)}
+                      aria-label={autoRefresh ? 'Mettre en pause le suivi' : 'Reprendre le suivi'}
+                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                        }`}
+                      />
+                    </button>
+                  </span>
                   <span className="hidden sm:inline">Admin — Rallye des Neiges</span>
                 </h1>
-                <p className="text-[11px] text-slate-400 tabular-nums truncate">
+                <p className="text-[11px] text-slate-400 tabular-nums">
                   {plural(beacons.length, 'balise')} • {plural(clues.length, 'indice')} •{' '}
                   {plural(teams.length, 'équipe')}
                   {lastUpdatedAt && (
@@ -969,7 +983,7 @@ export default function AdminPage() {
                 type="button"
                 onClick={() => setAutoRefresh((v) => !v)}
                 aria-label={autoRefresh ? 'Mettre en pause le suivi' : 'Reprendre le suivi'}
-                className={`min-h-[44px] px-2.5 rounded-xl text-[11px] font-bold border transition flex items-center gap-1.5 ${
+                className={`hidden sm:flex min-h-[44px] px-2.5 rounded-xl text-[11px] font-bold border transition items-center gap-1.5 ${
                   autoRefresh
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                     : 'bg-slate-900 text-slate-400 border-slate-700'
@@ -980,15 +994,7 @@ export default function AdminPage() {
                     autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
                   }`}
                 />
-                <span className="tabular-nums">
-                  {autoRefresh ? (
-                    <>
-                      <span className="sm:hidden">Live</span>
-                      <span className="hidden sm:inline">Live 18s</span>
-                    </>
-                  ) : (
-                    'Pause'
-                  )}
+                <span className="tabular-nums">{autoRefresh ? 'Live 18s' : 'Pause'}
                 </span>
               </button>
               <button
