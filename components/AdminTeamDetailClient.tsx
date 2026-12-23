@@ -44,6 +44,10 @@ export default function AdminTeamDetailClient({
   const [resetting, setResetting] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
+  // Modals de confirmation pour actions destructives
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+
   const loadDetail = useCallback(
     async (options?: { silent?: boolean }) => {
       const silent = options?.silent ?? false;
@@ -153,14 +157,6 @@ export default function AdminTeamDetailClient({
 
   const handleResetTeam = async () => {
     if (!detail) return;
-    if (
-      !window.confirm(
-        `Réinitialiser la progression de « ${detail.team.name} » à 0 et supprimer ses scans ? Les autres équipes ne seront pas touchées.`
-      )
-    ) {
-      return;
-    }
-
     setResetting(true);
     setStatusMsg(null);
     try {
@@ -192,19 +188,12 @@ export default function AdminTeamDetailClient({
       });
     } finally {
       setResetting(false);
+      setShowResetModal(false);
     }
   };
 
   const handleDeleteTeam = async () => {
     if (!detail) return;
-    if (
-      !window.confirm(
-        `Supprimer DÉFINITIVEMENT l'équipe « ${detail.team.name} » et tous ses scans associés ? Cette action est irréversible.`
-      )
-    ) {
-      return;
-    }
-
     setDeleting(true);
     setStatusMsg(null);
     try {
@@ -227,6 +216,8 @@ export default function AdminTeamDetailClient({
         tone: 'error',
       });
       setDeleting(false);
+    } finally {
+      setShowDeleteModal(false);
     }
   };
 
@@ -240,13 +231,11 @@ export default function AdminTeamDetailClient({
   }
 
   const teamStatusLabel =
-    detail && detail.team.total_steps === 0
-      ? 'Pas commencé (sans parcours)'
-      : detail?.team.is_completed
-        ? 'Terminé'
-        : detail && detail.team.current_step === 0
-          ? 'Pas commencé'
-          : 'En course';
+    detail?.team.is_completed
+      ? 'Terminé'
+      : detail && detail.team.current_step > 0
+        ? 'En course'
+        : 'Pas commencé';
 
   const teamStatusClass =
     detail && detail.team.is_completed
@@ -352,23 +341,27 @@ export default function AdminTeamDetailClient({
           <>
             {/* STATUT ÉQUIPE */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-lg font-bold">Statut équipe</h2>
-                <div className="flex flex-wrap items-center gap-2">
-                  {gameStatusBadge && (
-                    <span
-                      className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${gameStatusBadge.className}`}
-                    >
-                      {gameStatusBadge.label}
-                    </span>
-                  )}
+              {/* Badge Statut équipe */}
+              <div>
+                <h2 className="text-lg font-bold mb-2">Statut équipe</h2>
+                <span
+                  className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${teamStatusClass}`}
+                >
+                  {teamStatusLabel}
+                </span>
+              </div>
+
+              {/* Badge Statut global de la partie (séparé) */}
+              {gameStatusBadge && (
+                <div>
+                  <h2 className="text-lg font-bold mb-2">Statut global</h2>
                   <span
-                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${teamStatusClass}`}
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${gameStatusBadge.className}`}
                   >
-                    {teamStatusLabel}
+                    {gameStatusBadge.label}
                   </span>
                 </div>
-              </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
@@ -566,7 +559,7 @@ export default function AdminTeamDetailClient({
               )}
             </section>
 
-            {/* ZONE DANGER ÉQUIPE (actions destructives séparées) */}
+            {/* ZONE DANGER ÉQUIPE (actions destructives séparées en bas) */}
             <section className="bg-red-950/20 border border-red-500/30 rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-start gap-2.5">
                 <ShieldAlertIcon size={19} className="text-red-400 shrink-0 mt-0.5" />
@@ -583,24 +576,103 @@ export default function AdminTeamDetailClient({
                 <button
                   type="button"
                   disabled={resetting}
-                  onClick={() => void handleResetTeam()}
+                  onClick={() => setShowResetModal(true)}
                   className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition inline-flex items-center gap-2"
                 >
                   <RotateCcwIcon size={15} />
-                  {resetting ? 'Réinitialisation…' : 'Réinitialiser la progression'}
+                  Réinitialiser la progression
+                </button>
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setShowDeleteModal(true)}
+                  className="min-h-[46px] px-4 bg-red-600/20 hover:bg-red-600/35 disabled:opacity-50 border border-red-500/50 text-red-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-2"
+                >
+                  <TrashIcon size={15} />
+                  Supprimer l'équipe
+                </button>
+              </div>
+            </section>
+          </>
+        )}
+
+        {/* Modal confirmation Réinitialiser */}
+        {showResetModal && detail && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[60] print:hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center gap-2 text-red-400">
+                <AlertTriangleIcon size={20} className="shrink-0" />
+                <h3 className="font-bold text-lg text-white">Confirmer la réinitialisation</h3>
+              </div>
+              <p className="text-sm text-slate-300">
+                Cela va remettre la progression de <strong className="text-white">{detail.team.name}</strong> à 0 et
+                supprimer tous ses scans. Les autres équipes ne sont pas affectées.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setShowResetModal(false)}
+                  className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition flex-1 items-center justify-center gap-2 inline-flex"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void handleResetTeam()}
+                  className="min-h-[46px] px-4 bg-red-600 hover:bg-red-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex-1 items-center justify-center gap-2 inline-flex"
+                >
+                  <RotateCcwIcon size={15} />
+                  {resetting ? 'Réinitialisation…' : 'Confirmer la réinitialisation'}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Modal confirmation Supprimer */}
+        {showDeleteModal && detail && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[60] print:hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+              <div className="flex items-center gap-2 text-red-400">
+                <AlertTriangleIcon size={20} className="shrink-0" />
+                <h3 className="font-bold text-lg text-white">Confirmer la suppression</h3>
+              </div>
+              <p className="text-sm text-slate-300">
+                Cela va supprimer <strong className="text-white">DÉFINITIVEMENT</strong> l'équipe{" "}
+                <strong className="text-white">{detail.team.name}</strong> et tous ses scans
+                associés. Cette action est <strong className="text-red-300">irréversible</strong>.
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={deleting}
+                  onClick={() => setShowDeleteModal(false)}
+                  className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition flex-1 items-center justify-center gap-2 inline-flex"
+                >
+                  Annuler
                 </button>
                 <button
                   type="button"
                   disabled={deleting}
                   onClick={() => void handleDeleteTeam()}
-                  className="min-h-[46px] px-4 bg-red-600/20 hover:bg-red-600/35 disabled:opacity-50 border border-red-500/50 text-red-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-2"
+                  className="min-h-[46px] px-4 bg-red-700 hover:bg-red-600 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition flex-1 items-center justify-center gap-2 inline-flex"
                 >
                   <TrashIcon size={15} />
-                  {deleting ? 'Suppression…' : "Supprimer l'équipe"}
+                  {deleting ? 'Suppression…' : 'Supprimer définitivement'}
                 </button>
               </div>
-            </section>
-          </>
+            </div>
+          </div>
         )}
       </main>
     </div>

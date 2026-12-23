@@ -38,7 +38,7 @@ export default function AdminQrPrintSheet({
             const url = `${cleanBase}/scan?token=${encodeURIComponent(b.token)}`;
             const dataUrl = await QRCode.toDataURL(url, {
               width: 400,
-              margin: 4,
+              margin: 8,
               errorCorrectionLevel: 'M',
               color: { dark: '#0f172a', light: '#ffffff' },
             });
@@ -68,7 +68,26 @@ export default function AdminQrPrintSheet({
   };
 
   return (
-    <div className="qr-print-sheet fixed inset-0 z-[70] bg-slate-950/95 overflow-y-auto p-4 sm:p-6 print:static print:bg-white print:p-0 print:overflow-visible">
+    <>
+      <style jsx>{`
+        @page {
+          size: A4 portrait;
+          margin: 0;
+        }
+        @media print {
+          .qr-print-sheet {
+            max-width: none !important;
+            padding: 0 !important;
+            box-shadow: none !important;
+            border-radius: 0 !important;
+          }
+          .qr-print-card {
+            break-inside: avoid;
+            page-break-inside: avoid;
+          }
+        }
+      `}</style>
+      <div className="qr-print-sheet fixed inset-0 z-[70] bg-slate-950/95 overflow-y-auto p-4 sm:p-6 print:static print:bg-white print:p-0 print:overflow-visible">
       {/* Barre de contrôle écran uniquement (masquée à l'impression) */}
       <div className="print:hidden max-w-4xl mx-auto mb-5 bg-slate-900 border border-slate-700 rounded-2xl p-4 space-y-3 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -140,15 +159,16 @@ export default function AdminQrPrintSheet({
               return (
                 <div
                   key={b.id}
-                  className="qr-print-card border-2 border-dashed border-slate-300 rounded-xl p-5 flex flex-col items-center justify-between text-center bg-white"
+                  className="qr-print-card border-2 border-dashed border-slate-300 rounded-xl p-5 flex flex-col items-center justify-between text-center bg-white break-inside-avoid"
+                  style={{ pageBreakInside: 'avoid' }}
                 >
                   <div className="w-full flex items-center justify-between text-[10px] uppercase tracking-wider font-bold text-slate-500 mb-3 tabular-nums">
                     <span>Balise #{String(idx + 1).padStart(2, '0')}</span>
                     <span>San Sicario</span>
                   </div>
 
-                  {/* Quiet zone blanche explicite */}
-                  <div className="bg-white p-3 rounded-lg">
+                  {/* Quiet zone blanche élargie */}
+                  <div className="bg-white p-5 rounded-lg">
                     {dataUrl ? (
                       <Image
                         src={dataUrl}
@@ -183,5 +203,6 @@ export default function AdminQrPrintSheet({
         )}
       </div>
     </div>
+    </>
   );
 }

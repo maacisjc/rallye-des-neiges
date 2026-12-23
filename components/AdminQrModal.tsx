@@ -36,7 +36,7 @@ export default function AdminQrModal({ beacon, onClose }: AdminQrModalProps) {
     let cancelled = false;
     QRCode.toDataURL(fullScanUrl, {
       width: 360,
-      margin: 4,
+      margin: 8,
       errorCorrectionLevel: 'M',
       color: { dark: '#0f172a', light: '#ffffff' },
     })
@@ -102,7 +102,7 @@ export default function AdminQrModal({ beacon, onClose }: AdminQrModalProps) {
         </div>
 
         {/* Zone blanche élargie (quiet zone) */}
-        <div className="bg-white rounded-2xl p-6 flex flex-col items-center justify-center">
+        <div className="bg-white rounded-2xl p-8 flex flex-col items-center justify-center">
           {qrDataUrl ? (
             <Image
               src={qrDataUrl}
@@ -115,10 +115,10 @@ export default function AdminQrModal({ beacon, onClose }: AdminQrModalProps) {
           ) : (
             <p className="text-slate-500 text-sm py-20">Génération du QR Code…</p>
           )}
-          <p className="text-base font-extrabold text-slate-900 mt-2 text-center">
+          <p className="text-base font-extrabold text-slate-900 mt-3 text-center">
             {beacon.name}
           </p>
-          <p className="text-xs font-mono font-bold tracking-widest text-slate-500 mt-0.5 tabular-nums">
+          <p className="text-xs font-mono font-bold tracking-widest text-slate-500 mt-1 tabular-nums">
             REF : {shortRef}
           </p>
         </div>
