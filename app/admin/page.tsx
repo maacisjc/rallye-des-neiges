@@ -903,13 +903,13 @@ export default function AdminPage() {
   const tabs: Array<{ id: AdminTab; label: string; badge?: number; icon: React.ReactNode }> = [
     {
       id: 'live',
-      label: 'Suivi Live',
+      label: 'Live',
       badge: gpsAlerts.length > 0 ? gpsAlerts.length : undefined,
       icon: <ActivityIcon size={15} />,
     },
     {
       id: 'beacons',
-      label: 'Balises & QR',
+      label: 'Balises',
       badge: beacons.length,
       icon: <MapPinIcon size={15} />,
     },
@@ -936,7 +936,7 @@ export default function AdminPage() {
     <div className="min-h-dvh bg-slate-950 text-white pb-[max(4rem,env(safe-area-inset-bottom))] print:min-h-0 print:bg-white print:pb-0">
       {/* Header sticky OLED */}
       <header
-        className={`sticky top-0 z-40 w-full bg-slate-950/95 backdrop-blur border-b border-slate-800 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] ${
+        className={`sticky top-0 z-40 w-full bg-slate-950/95 backdrop-blur-md border-b border-slate-800 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] ${
           showPrintSheet ? 'print:hidden' : ''
         }`}
       >
@@ -947,8 +947,9 @@ export default function AdminPage() {
                 <MountainIcon size={18} />
               </div>
               <div className="min-w-0">
-                <h1 className="font-extrabold text-sm sm:text-base truncate">
-                  Admin — Rallye des Neiges
+                <h1 className="font-extrabold text-sm sm:text-base text-white truncate">
+                  <span className="sm:hidden">Admin</span>
+                  <span className="hidden sm:inline">Admin — Rallye des Neiges</span>
                 </h1>
                 <p className="text-[11px] text-slate-400 tabular-nums truncate">
                   {plural(beacons.length, 'balise')} • {plural(clues.length, 'indice')} •{' '}
@@ -979,8 +980,15 @@ export default function AdminPage() {
                     autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
                   }`}
                 />
-                <span className="hidden sm:inline tabular-nums">
-                  {autoRefresh ? 'Live 18s' : 'Pause'}
+                <span className="tabular-nums">
+                  {autoRefresh ? (
+                    <>
+                      <span className="sm:hidden">Live</span>
+                      <span className="hidden sm:inline">Live 18s</span>
+                    </>
+                  ) : (
+                    'Pause'
+                  )}
                 </span>
               </button>
               <button
@@ -1007,7 +1015,7 @@ export default function AdminPage() {
           {/* Onglets de navigation */}
           <nav
             aria-label="Sections administration"
-            className="grid grid-cols-4 gap-1.5"
+            className="grid grid-cols-4 gap-1"
           >
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -1016,14 +1024,14 @@ export default function AdminPage() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`min-h-[44px] px-2 rounded-xl text-[11px] sm:text-xs font-bold border transition flex items-center justify-center gap-1.5 truncate ${
+                  className={`min-h-[44px] px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-bold border transition flex items-center justify-center gap-1 whitespace-nowrap ${
                     isActive
                       ? 'bg-blue-600 text-white border-blue-500'
                       : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
                   }`}
                 >
                   <span className="shrink-0">{tab.icon}</span>
-                  <span className="truncate">{tab.label}</span>
+                  <span>{tab.label}</span>
                   {tab.badge !== undefined && (
                     <span
                       className={`hidden sm:inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
