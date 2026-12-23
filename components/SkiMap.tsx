@@ -293,7 +293,7 @@ export default function SkiMap({
         className={
           isFullscreen
             ? 'fixed inset-0 z-50 w-screen h-dvh bg-slate-100 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
-            : 'relative w-full h-[340px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-200/60'
+            : 'relative z-0 isolate overflow-hidden w-full h-[340px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-200/60'
         }
       >
         <MapContainer

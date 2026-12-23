@@ -634,7 +634,7 @@ function HomeContent() {
   return (
     <div className="min-h-dvh bg-alpine-topo text-slate-900 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
       {/* Header encapsulé dans max-w-lg mx-auto */}
-      <header className="sticky top-0 z-20 bg-white/95 backdrop-blur border-b border-slate-200 pt-[env(safe-area-inset-top)]">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 pt-[env(safe-area-inset-top)]">
         <div className="max-w-lg mx-auto px-4 py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1007,7 +1007,7 @@ function HomeContent() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="logout-dialog-title"
-          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
         >
           <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-xl">
             <div className="space-y-1.5">
@@ -1050,7 +1050,7 @@ function HelpModal({ onClose }: { onClose: () => void }) {
       role="dialog"
       aria-modal="true"
       aria-labelledby="help-dialog-title"
-      className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-slate-900">
         <div className="flex items-start justify-between gap-3">
