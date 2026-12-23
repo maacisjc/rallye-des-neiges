@@ -1100,7 +1100,30 @@ function HelpModal({ onClose }: { onClose: () => void }) {
           <div className="bg-blue-50 border border-blue-200 rounded-xl p-3.5 space-y-1">
             <p className="font-bold text-blue-900">Contact organisation</p>
             <p className="text-blue-800 text-xs">
-              À compléter avant le départ : nom / téléphone du QG CSE ou point de rendez-vous.
+              Emeric :{' '}
+              <a
+                href="tel:+32477079852"
+                onClick={(event) => {
+                  if (!window.confirm('Appeler Emeric au 0477 07 98 52 ?')) {
+                    event.preventDefault();
+                  }
+                }}
+                className="underline underline-offset-2 hover:text-blue-950"
+              >
+                0477 07 98 52
+              </a>
+              {' - '}Sam :{' '}
+              <a
+                href="tel:+32487489796"
+                onClick={(event) => {
+                  if (!window.confirm('Appeler Sam au 0487 48 97 96 ?')) {
+                    event.preventDefault();
+                  }
+                }}
+                className="underline underline-offset-2 hover:text-blue-950"
+              >
+                0487 48 97 96
+              </a>
             </p>
           </div>
         </div>
