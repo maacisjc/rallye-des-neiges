@@ -42,6 +42,8 @@ export default function AdminTeamDetailClient({
 
   const [advancing, setAdvancing] = useState(false);
   const [resetting, setResetting] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [updatingPassword, setUpdatingPassword] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   // Modals de confirmation pour actions destructives
@@ -189,6 +191,43 @@ export default function AdminTeamDetailClient({
     } finally {
       setResetting(false);
       setShowResetModal(false);
+    }
+  };
+
+  const handleResetPassword = async () => {
+    if (!detail) return;
+    setUpdatingPassword(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch(`/api/admin/teams/${encodeURIComponent(detail.team.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reset_password',
+          newPassword,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMsg({
+          text: data.error || 'Réinitialisation du mot de passe impossible.',
+          tone: 'error',
+        });
+        return;
+      }
+
+      setStatusMsg({
+        text: `Mot de passe temporaire de « ${detail.team.name} » mis à jour : ${newPassword}`,
+        tone: 'success',
+      });
+      setNewPassword('');
+    } catch {
+      setStatusMsg({
+        text: 'Erreur réseau lors de la réinitialisation du mot de passe.',
+        tone: 'error',
+      });
+    } finally {
+      setUpdatingPassword(false);
     }
   };
 
@@ -557,6 +596,52 @@ export default function AdminTeamDetailClient({
                   ))}
                 </div>
               )}
+            </section>
+
+            {/* ACCÈS ÉQUIPE */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <div>
+                <h2 className="text-base font-bold">Accès équipe</h2>
+                <p className="text-xs text-slate-400 mt-1">
+                  Définis un mot de passe temporaire et communique-le à l'équipe.
+                </p>
+              </div>
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void handleResetPassword();
+                }}
+                className="flex flex-col sm:flex-row gap-2"
+              >
+                <input
+                  type="text"
+                  autoComplete="new-password"
+                  minLength={4}
+                  required
+                  value={newPassword}
+                  onChange={(event) => setNewPassword(event.target.value)}
+                  aria-label="Nouveau mot de passe de l'équipe"
+                  placeholder="Nouveau mot de passe"
+                  className="min-h-[44px] flex-1 min-w-0 px-3.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white placeholder:text-slate-500"
+                />
+                <button
+                  type="button"
+                  disabled={updatingPassword}
+                  onClick={() =>
+                    setNewPassword(`ski-${Math.floor(1000 + Math.random() * 9000)}`)
+                  }
+                  className="min-h-[44px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-xl text-xs font-bold"
+                >
+                  Générer
+                </button>
+                <button
+                  type="submit"
+                  disabled={updatingPassword || newPassword.length < 4}
+                  className="min-h-[44px] px-4 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-xs font-bold"
+                >
+                  {updatingPassword ? 'Mise à jour…' : 'Mettre à jour le mot de passe'}
+                </button>
+              </form>
             </section>
 
             {/* ZONE DANGER ÉQUIPE (actions destructives séparées en bas) */}

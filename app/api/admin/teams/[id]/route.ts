@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import {
   getServiceSupabase,
+  hashPassword,
   hasValidAdminSessionCookie,
+  isAdminAuthorized,
   isSameOriginRequest,
 } from '@/lib/server-supabase';
 import type {
@@ -230,6 +232,67 @@ export async function GET(
   } catch {
     return NextResponse.json(
       { error: "Impossible de charger le détail de l'équipe." },
+      { status: 500 }
+    );
+  }
+}
+
+export async function PATCH(
+  req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  if (!isSameOriginRequest(req)) {
+    return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });
+  }
+  if (!isAdminAuthorized(req)) {
+    return NextResponse.json({ error: 'Session admin requise.' }, { status: 401 });
+  }
+
+  const { id } = await context.params;
+  const teamId = typeof id === 'string' ? id.trim() : '';
+  if (!teamId || !UUID_REGEX.test(teamId)) {
+    return NextResponse.json({ error: "ID d'équipe invalide." }, { status: 400 });
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Corps JSON invalide.' }, { status: 400 });
+  }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json({ error: 'Corps de requête invalide.' }, { status: 400 });
+  }
+
+  const payload = body as Record<string, unknown>;
+  if (payload.action !== 'reset_password') {
+    return NextResponse.json({ error: 'Action invalide.' }, { status: 400 });
+  }
+  if (typeof payload.newPassword !== 'string' || payload.newPassword.length < 4) {
+    return NextResponse.json(
+      { error: 'Le nouveau mot de passe doit contenir au moins 4 caractères.' },
+      { status: 400 }
+    );
+  }
+
+  try {
+    const { data: team, error } = await getServiceSupabase()
+      .from('teams')
+      .update({ password: hashPassword(payload.newPassword) })
+      .eq('id', teamId)
+      .select('id')
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!team) {
+      return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+    }
+
+    return NextResponse.json({ success: true });
+  } catch (err) {
+    console.error('PATCH /api/admin/teams/[id] error:', err);
+    return NextResponse.json(
+      { error: 'Erreur lors de la réinitialisation du mot de passe.' },
       { status: 500 }
     );
   }
