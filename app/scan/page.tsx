@@ -238,6 +238,26 @@ function ScanProcessor() {
         setMessage("Tu dois d'abord te connecter à ton équipe pour valider cette balise.");
         return;
       }
+      if (authRes.ok) {
+        const stateData = (await authRes.json().catch(() => null)) as {
+          team?: { is_test?: boolean };
+          gameSettings?: { is_started?: boolean };
+          gameStatus?: string;
+        } | null;
+        if (
+          stateData?.gameSettings?.is_started === false &&
+          !stateData?.team?.is_test &&
+          stateData?.gameStatus !== 'finished'
+        ) {
+          setErrorKind('waiting');
+          setStatus('error');
+          setMessage(
+            "Le rallye n'a pas encore commencé. Tu vas être redirigé vers la salle d'attente."
+          );
+          router.replace('/lobby');
+          return;
+        }
+      }
     } catch {
       // Réseau indisponible ou lent : on poursuit vers la capture GPS + tentative/file hors-ligne
     }
@@ -305,7 +325,7 @@ function ScanProcessor() {
         'Pas de réseau 4G. Le scan a été sauvegardé sur ton téléphone et sera validé automatiquement au retour de la connexion.'
       );
     }
-  }, [token]);
+  }, [token, router]);
 
   useEffect(() => {
     if (submittedTokenRef.current === token) return;

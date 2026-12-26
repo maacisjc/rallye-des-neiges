@@ -22,18 +22,33 @@ export type GameState = {
   updated_at: string | null;
 };
 
+export type GameSettings = {
+  planned_start_time: string | null;
+  is_started: boolean;
+  registrations_open: boolean;
+  updated_at: string | null;
+};
+
+export type LobbyResponse = {
+  settings: GameSettings;
+  teams: string[];
+  serverNow: string;
+};
+
 export type TeamStateResponse = {
   team: {
     id: string;
     name: string;
     current_step: number;
     total_steps: number;
+    is_test?: boolean;
   };
   activeBeacon: PublicBeacon | null;
   validatedBeacons: ValidatedBeacon[];
   unlockedClues: UnlockedClue[];
   isCompleted: boolean;
   gameStatus: GameStatus;
+  gameSettings?: GameSettings;
 };
 
 export type AdminBeacon = PublicBeacon & {
@@ -53,6 +68,7 @@ export type AdminTeam = {
   current_step: number;
   beacon_order: string[];
   created_at: string;
+  is_test?: boolean;
   started_at?: string | null;
   last_scan_at?: string | null;
   last_beacon_name?: string | null;

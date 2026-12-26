@@ -12,9 +12,11 @@ import {
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  ClockIcon,
   CopyIcon,
   EyeIcon,
   EyeOffIcon,
+  FlagIcon,
   LocateIcon,
   LockIcon,
   LogOutIcon,
@@ -41,9 +43,25 @@ import type {
   AdminClue,
   AdminGpsAlert,
   AdminTeam,
+  GameSettings,
   GameState,
   GameStatus,
 } from '@/lib/types';
+
+function toLocalDateTimeInput(iso: string | null): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function fromLocalDateTimeInput(val: string): string | null {
+  if (!val.trim()) return null;
+  const date = new Date(val);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}
 
 const AUTO_REFRESH_INTERVAL_MS = 18000;
 
@@ -98,6 +116,15 @@ export default function AdminPage() {
     status: 'running',
     updated_at: null,
   });
+  const [gameSettings, setGameSettings] = useState<GameSettings>({
+    planned_start_time: null,
+    is_started: false,
+    registrations_open: true,
+    updated_at: null,
+  });
+  const [plannedStartInput, setPlannedStartInput] = useState('');
+  const [savingSettings, setSavingSettings] = useState(false);
+  const [togglingTeamTestId, setTogglingTeamTestId] = useState<string | null>(null);
 
   // Balises
   const [newBeaconName, setNewBeaconName] = useState('');
@@ -130,6 +157,7 @@ export default function AdminPage() {
   const dirtyGpsIdsRef = useRef<Set<string>>(new Set());
   const dirtyClueIdsRef = useRef<Set<string>>(new Set());
   const initializedAccordionRef = useRef(false);
+  const plannedStartDirtyRef = useRef(false);
 
   const notify = useCallback(
     (text: string, tone: 'success' | 'warning' | 'error' | 'info' = 'info') => {
@@ -173,6 +201,13 @@ export default function AdminPage() {
         }
         if (data.gameState) {
           setGameState(data.gameState as GameState);
+        }
+        if (data.gameSettings) {
+          const loadedSettings = data.gameSettings as GameSettings;
+          setGameSettings(loadedSettings);
+          if (!plannedStartDirtyRef.current) {
+            setPlannedStartInput(toLocalDateTimeInput(loadedSettings.planned_start_time));
+          }
         }
         setLastUpdatedAt(new Date().toISOString());
 
@@ -307,12 +342,93 @@ export default function AdminPage() {
       if (data.gameState) {
         setGameState(data.gameState as GameState);
       }
+      if (typeof data.isStarted === 'boolean') {
+        setGameSettings((prev) => ({ ...prev, is_started: data.isStarted }));
+      }
       const label = GAME_STATUS_OPTIONS.find((o) => o.value === nextStatus)?.label ?? nextStatus;
       notify(`État de la partie défini sur : ${label}.`, 'success');
     } catch {
       notify("Erreur réseau lors du changement d'état.", 'error');
     } finally {
       setUpdatingGameStatus(false);
+    }
+  };
+
+  const handleUpdateGameSettings = async (
+    payload: {
+      isStarted?: boolean;
+      registrationsOpen?: boolean;
+      plannedStartTime?: string | null;
+    },
+    successMessage: string
+  ) => {
+    setSavingSettings(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_game_settings',
+          ...payload,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || 'Impossible de mettre à jour les paramètres du lobby.', 'error');
+        return;
+      }
+      if (data.gameSettings) {
+        const nextSettings = data.gameSettings as GameSettings;
+        setGameSettings(nextSettings);
+        if ('plannedStartTime' in payload) {
+          plannedStartDirtyRef.current = false;
+          setPlannedStartInput(toLocalDateTimeInput(nextSettings.planned_start_time));
+        }
+      }
+      if (data.gameState) {
+        setGameState(data.gameState as GameState);
+      }
+      notify(successMessage, 'success');
+    } catch {
+      notify('Erreur réseau lors de la mise à jour du lobby.', 'error');
+    } finally {
+      setSavingSettings(false);
+    }
+  };
+
+  const handleToggleTeamIsTest = async (team: AdminTeam) => {
+    const nextIsTest = !team.is_test;
+    setTogglingTeamTestId(team.id);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set_team_is_test',
+          teamId: team.id,
+          isTest: nextIsTest,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || "Impossible de modifier le statut d'équipe test.", 'error');
+        return;
+      }
+      setTeams((prev) =>
+        prev.map((item) => (item.id === team.id ? { ...item, is_test: nextIsTest } : item))
+      );
+      notify(
+        nextIsTest
+          ? `« ${team.name} » peut désormais tester le parcours avant le départ.`
+          : `« ${team.name} » est de nouveau soumise à la salle d'attente.`,
+        'success'
+      );
+    } catch {
+      notify('Erreur réseau lors du changement de statut test.', 'error');
+    } finally {
+      setTogglingTeamTestId(null);
     }
   };
 
@@ -1137,6 +1253,151 @@ export default function AdminPage() {
               </div>
             </div>
 
+            {/* Salle d'attente & Départ (game_settings) */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold flex items-center gap-2">
+                    <ClockIcon size={17} className="text-blue-400" />
+                    Salle d&apos;attente &amp; Départ
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Le jeu ne démarre jamais seul à la fin du chrono : seul ton clic libère la
+                    carte pour toutes les équipes.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
+                      gameSettings.is_started
+                        ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                    }`}
+                  >
+                    {gameSettings.is_started ? 'Course lancée' : 'Lobby actif'}
+                  </span>
+                  <Link
+                    href="/lobby"
+                    className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center"
+                  >
+                    Voir lobby
+                  </Link>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {gameSettings.is_started ? (
+                  <button
+                    type="button"
+                    disabled={savingSettings}
+                    onClick={() =>
+                      void handleUpdateGameSettings(
+                        { isStarted: false },
+                        'Jeu remis en attente : les équipes hors test sont redirigées vers le lobby.'
+                      )
+                    }
+                    className="min-h-[48px] px-4 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-sm font-bold transition flex items-center justify-center gap-2"
+                  >
+                    <ClockIcon size={16} />
+                    Mettre en attente / pause
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={savingSettings}
+                    onClick={() =>
+                      void handleUpdateGameSettings(
+                        { isStarted: true },
+                        'Top départ envoyé : toutes les équipes accèdent désormais à la carte.'
+                      )
+                    }
+                    className="min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-bold transition flex items-center justify-center gap-2"
+                  >
+                    <FlagIcon size={16} />
+                    Lancer le jeu maintenant
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  disabled={savingSettings}
+                  onClick={() => {
+                    const nextOpen = !gameSettings.registrations_open;
+                    void handleUpdateGameSettings(
+                      { registrationsOpen: nextOpen },
+                      nextOpen
+                        ? 'Inscriptions rouvertes pour les nouvelles équipes.'
+                        : 'Inscriptions fermées : aucune nouvelle équipe ne peut être créée.'
+                    );
+                  }}
+                  className={`min-h-[48px] px-4 rounded-xl border text-sm font-bold transition disabled:opacity-60 flex items-center justify-center gap-2 ${
+                    gameSettings.registrations_open
+                      ? 'bg-slate-950 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10'
+                      : 'bg-red-500/10 border-red-500/40 text-red-200 hover:bg-red-500/20'
+                  }`}
+                >
+                  <LockIcon size={15} />
+                  {gameSettings.registrations_open
+                    ? 'Inscriptions ouvertes'
+                    : 'Inscriptions fermées'}
+                </button>
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
+                <label
+                  htmlFor="planned-start-input"
+                  className="block text-[11px] uppercase tracking-wider font-semibold text-slate-400"
+                >
+                  Heure de départ prévue (indicative)
+                </label>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    id="planned-start-input"
+                    type="datetime-local"
+                    value={plannedStartInput}
+                    onChange={(e) => {
+                      plannedStartDirtyRef.current = true;
+                      setPlannedStartInput(e.target.value);
+                    }}
+                    className="flex-1 min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-sm text-white outline-none focus:border-blue-500"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingSettings}
+                    onClick={() => {
+                      const iso = plannedStartInput ? fromLocalDateTimeInput(plannedStartInput) : null;
+                      if (plannedStartInput && !iso) {
+                        notify('Heure de départ invalide.', 'error');
+                        return;
+                      }
+                      void handleUpdateGameSettings(
+                        { plannedStartTime: iso },
+                        iso
+                          ? 'Heure de départ prévue mise à jour.'
+                          : 'Heure de départ prévue effacée.'
+                      );
+                    }}
+                    className="min-h-[44px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                  >
+                    <SaveIcon size={14} /> Enregistrer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingSettings || (!plannedStartInput && !gameSettings.planned_start_time)}
+                    onClick={() =>
+                      void handleUpdateGameSettings(
+                        { plannedStartTime: null },
+                        'Heure de départ prévue effacée.'
+                      )
+                    }
+                    className="min-h-[44px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-semibold text-slate-300"
+                  >
+                    Effacer
+                  </button>
+                </div>
+              </div>
+            </section>
+
             {/* État global de la partie (séparé de la Zone Danger) */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
@@ -1255,7 +1516,14 @@ export default function AdminPage() {
                             #{idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-white truncate">{t.name}</p>
+                            <p className="text-sm font-bold text-white flex items-center gap-1.5 min-w-0">
+                              <span className="truncate">{t.name}</span>
+                              {t.is_test && (
+                                <span className="shrink-0 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 text-indigo-200">
+                                  Test
+                                </span>
+                              )}
+                            </p>
                             <p className="text-[11px] text-slate-500 tabular-nums">
                               {t.last_scan_at
                                 ? `Dernier scan à ${formatTimeShortFR(t.last_scan_at)}`
@@ -1816,6 +2084,11 @@ export default function AdminPage() {
                               <span className="truncate">{t.name}</span>
                               <ChevronRightIcon size={14} className="text-slate-500" />
                             </Link>
+                            {t.is_test && (
+                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200">
+                                Test (bypass lobby)
+                              </span>
+                            )}
                             {teamAlerts.length > 0 && (
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 tabular-nums">
                                 {plural(teamAlerts.length, 'alerte GPS', 'alertes GPS')}
@@ -1887,6 +2160,23 @@ export default function AdminPage() {
                             {advancingTeamId === t.id ? '…' : "Valider l'étape"}
                           </button>
                         )}
+
+                        <button
+                          type="button"
+                          disabled={togglingTeamTestId === t.id}
+                          onClick={() => void handleToggleTeamIsTest(t)}
+                          className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition disabled:opacity-50 ${
+                            t.is_test
+                              ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 hover:bg-indigo-600/35'
+                              : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
+                          }`}
+                        >
+                          {togglingTeamTestId === t.id
+                            ? '…'
+                            : t.is_test
+                              ? 'Retirer test'
+                              : 'Équipe test'}
+                        </button>
 
                         <Link
                           href={`/admin/teams/${t.id}`}

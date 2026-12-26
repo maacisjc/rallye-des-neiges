@@ -14,9 +14,34 @@ import {
   resetLoginRateLimit,
   verifyAdminPassword,
 } from '@/lib/server-supabase';
-import type { AdminGpsAlert, AdminTeam, GameState, GameStatus } from '@/lib/types';
+import type { AdminGpsAlert, AdminTeam, GameSettings, GameState, GameStatus } from '@/lib/types';
 
 const VALID_GAME_STATUSES: GameStatus[] = ['waiting', 'running', 'finished'];
+
+function normalizeGameSettings(
+  row: {
+    planned_start_time?: string | null;
+    is_started?: boolean | null;
+    registrations_open?: boolean | null;
+    updated_at?: string | null;
+  } | null,
+  fallbackIsStarted: boolean
+): GameSettings {
+  if (!row) {
+    return {
+      planned_start_time: null,
+      is_started: fallbackIsStarted,
+      registrations_open: true,
+      updated_at: null,
+    };
+  }
+  return {
+    planned_start_time: row.planned_start_time ?? null,
+    is_started: Boolean(row.is_started),
+    registrations_open: row.registrations_open !== false,
+    updated_at: row.updated_at ?? null,
+  };
+}
 
 function deriveGameState(
   row: {
@@ -75,10 +100,11 @@ export async function GET(req: Request) {
     const [
       { data: beacons, error: bErr },
       { data: clues, error: cErr },
-      { data: teamsRaw, error: tErr },
+      teamsRes,
       scansRes,
       alertScansRes,
       gameStateRes,
+      gameSettingsRes,
     ] = await Promise.all([
       supabase
         .from('beacons')
@@ -90,7 +116,7 @@ export async function GET(req: Request) {
         .order('step_number', { ascending: true }),
       supabase
         .from('teams')
-        .select('id, name, current_step, beacon_order, created_at')
+        .select('id, name, current_step, beacon_order, is_test, created_at')
         .order('name', { ascending: true }),
       supabase
         .from('scans')
@@ -104,11 +130,31 @@ export async function GET(req: Request) {
         .eq('gps_alert', true)
         .order('scanned_at', { ascending: false }),
       supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
+      supabase
+        .from('game_settings')
+        .select('planned_start_time, is_started, registrations_open, updated_at')
+        .eq('id', 1)
+        .maybeSingle(),
     ]);
+
+    let teamsRaw: Array<Record<string, unknown>> = [];
+    if (teamsRes.error) {
+      if (teamsRes.error.code === '42703' || teamsRes.error.code === 'PGRST204') {
+        const fallbackTeamsRes = await supabase
+          .from('teams')
+          .select('id, name, current_step, beacon_order, created_at')
+          .order('name', { ascending: true });
+        if (fallbackTeamsRes.error) throw fallbackTeamsRes.error;
+        teamsRaw = (fallbackTeamsRes.data || []) as Array<Record<string, unknown>>;
+      } else {
+        throw teamsRes.error;
+      }
+    } else {
+      teamsRaw = (teamsRes.data || []) as Array<Record<string, unknown>>;
+    }
 
     if (bErr) throw bErr;
     if (cErr) throw cErr;
-    if (tErr) throw tErr;
     if (
       alertScansRes.error &&
       alertScansRes.error.code !== '42703' &&
@@ -202,6 +248,7 @@ export async function GET(req: Request) {
         current_step: Number(t.current_step || 0),
         beacon_order: Array.isArray(t.beacon_order) ? (t.beacon_order as string[]) : [],
         created_at: t.created_at as string,
+        is_test: Boolean(t.is_test),
         started_at: st?.started_at ?? null,
         last_scan_at: st?.last_scan_at ?? null,
         last_beacon_name: st?.last_beacon_name ?? null,
@@ -224,7 +271,7 @@ export async function GET(req: Request) {
     });
 
     const gameState = gameStateRes.error
-      ? { status: 'running' as GameStatus, updated_at: null }
+      ? { status: 'waiting' as GameStatus, updated_at: null }
       : deriveGameState(
           (gameStateRes.data as {
             status?: string | null;
@@ -234,12 +281,25 @@ export async function GET(req: Request) {
           } | null) ?? null
         );
 
+    const gameSettings = gameSettingsRes.error
+      ? normalizeGameSettings(null, gameState.status === 'running')
+      : normalizeGameSettings(
+          (gameSettingsRes.data as {
+            planned_start_time?: string | null;
+            is_started?: boolean | null;
+            registrations_open?: boolean | null;
+            updated_at?: string | null;
+          } | null) ?? null,
+          gameState.status === 'running'
+        );
+
     return NextResponse.json({
       beacons: beacons || [],
       clues: clues || [],
       teams: enrichedTeams,
       gpsAlerts,
       gameState,
+      gameSettings,
       scansCount: scans.length,
     });
   } catch {
@@ -720,6 +780,7 @@ export async function POST(req: Request) {
         status?: number;
         error?: string;
         gameState?: GameState;
+        isStarted?: boolean;
       };
       if (result.status && result.status !== 200) {
         return NextResponse.json(
@@ -730,7 +791,174 @@ export async function POST(req: Request) {
       return NextResponse.json({
         success: true,
         gameState: result.gameState ?? { status: nextStatus, updated_at: new Date().toISOString() },
+        isStarted:
+          typeof result.isStarted === 'boolean'
+            ? result.isStarted
+            : nextStatus === 'running',
       });
+    }
+
+    if (body.action === 'update_game_settings') {
+      if (!hasValidAdminSessionCookie(req)) {
+        return NextResponse.json({ error: 'Cookie de session admin requis.' }, { status: 401 });
+      }
+
+      const hasIsStarted = typeof body.isStarted === 'boolean';
+      const hasRegistrationsOpen = typeof body.registrationsOpen === 'boolean';
+      const hasPlannedStartTime = 'plannedStartTime' in body;
+
+      if (!hasIsStarted && !hasRegistrationsOpen && !hasPlannedStartTime) {
+        return NextResponse.json(
+          { error: 'Aucun paramètre de salle d’attente fourni.' },
+          { status: 400 }
+        );
+      }
+
+      let plannedStartIso: string | null = null;
+      let clearPlannedStart = false;
+      if (hasPlannedStartTime) {
+        if (body.plannedStartTime === null || body.plannedStartTime === '') {
+          clearPlannedStart = true;
+        } else if (typeof body.plannedStartTime === 'string') {
+          const parsed = new Date(body.plannedStartTime);
+          if (Number.isNaN(parsed.getTime())) {
+            return NextResponse.json(
+              { error: 'Date/heure de départ prévue invalide.' },
+              { status: 400 }
+            );
+          }
+          plannedStartIso = parsed.toISOString();
+        } else {
+          return NextResponse.json(
+            { error: 'Date/heure de départ prévue invalide.' },
+            { status: 400 }
+          );
+        }
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('set_game_settings', {
+        p_is_started: hasIsStarted ? body.isStarted : null,
+        p_planned_start_time: plannedStartIso,
+        p_clear_planned_start: clearPlannedStart,
+        p_registrations_open: hasRegistrationsOpen ? body.registrationsOpen : null,
+      });
+
+      if (!rpcErr && rpcData) {
+        const result = rpcData as {
+          status?: number;
+          error?: string;
+          gameSettings?: GameSettings;
+          gameState?: GameState;
+        };
+        if (result.status && result.status !== 200) {
+          return NextResponse.json(
+            { error: result.error || 'Mise à jour refusée.' },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json({
+          success: true,
+          gameSettings: result.gameSettings,
+          gameState: result.gameState,
+        });
+      }
+
+      // Fallback si la RPC set_game_settings n'est pas encore déployée
+      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+        console.error('set_game_settings RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: 'Erreur serveur lors de la mise à jour des paramètres du lobby.' },
+          { status: 500 }
+        );
+      }
+
+      const nowIso = new Date().toISOString();
+      const patch: Record<string, unknown> = { updated_at: nowIso };
+      if (hasIsStarted) patch.is_started = body.isStarted;
+      if (hasRegistrationsOpen) patch.registrations_open = body.registrationsOpen;
+      if (hasPlannedStartTime) patch.planned_start_time = clearPlannedStart ? null : plannedStartIso;
+
+      const { data: updated, error: updErr } = await supabase
+        .from('game_settings')
+        .update(patch)
+        .eq('id', 1)
+        .select('planned_start_time, is_started, registrations_open, updated_at')
+        .single();
+
+      if (updErr) {
+        return NextResponse.json(
+          {
+            error:
+              'Table game_settings introuvable. Exécute d’abord la migration SQL 20261226_lobby_rls.sql dans Supabase.',
+          },
+          { status: 500 }
+        );
+      }
+
+      let nextGameState: GameState | undefined;
+      if (hasIsStarted) {
+        const nextStatus: GameStatus = body.isStarted ? 'running' : 'waiting';
+        await supabase.rpc('set_game_status', { p_status: nextStatus });
+        nextGameState = { status: nextStatus, updated_at: nowIso };
+      }
+
+      return NextResponse.json({
+        success: true,
+        gameSettings: normalizeGameSettings(updated as Partial<GameSettings>, Boolean(body.isStarted)),
+        gameState: nextGameState,
+      });
+    }
+
+    if (body.action === 'set_team_is_test') {
+      if (!hasValidAdminSessionCookie(req)) {
+        return NextResponse.json({ error: 'Cookie de session admin requis.' }, { status: 401 });
+      }
+      const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+      if (!teamId || !UUID_REGEX.test(teamId)) {
+        return NextResponse.json({ error: "ID d'équipe invalide." }, { status: 400 });
+      }
+      if (typeof body.isTest !== 'boolean') {
+        return NextResponse.json({ error: 'Valeur isTest invalide.' }, { status: 400 });
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('set_team_is_test', {
+        p_team_id: teamId,
+        p_is_test: body.isTest,
+      });
+
+      if (!rpcErr && rpcData) {
+        const result = rpcData as {
+          status?: number;
+          error?: string;
+          team?: { id: string; name: string; is_test: boolean };
+        };
+        if (result.status && result.status !== 200) {
+          return NextResponse.json(
+            { error: result.error || 'Modification refusée.' },
+            { status: result.status }
+          );
+        }
+        return NextResponse.json({ success: true, team: result.team });
+      }
+
+      const { data: updated, error: updErr } = await supabase
+        .from('teams')
+        .update({ is_test: body.isTest })
+        .eq('id', teamId)
+        .select('id, name, is_test')
+        .single();
+
+      if (updErr || !updated) {
+        return NextResponse.json(
+          {
+            error:
+              'Colonne is_test introuvable. Exécute d’abord la migration SQL 20261226_lobby_rls.sql dans Supabase.',
+          },
+          { status: 500 }
+        );
+      }
+
+      return NextResponse.json({ success: true, team: updated });
     }
 
     return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });

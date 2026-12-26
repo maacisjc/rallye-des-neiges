@@ -74,6 +74,24 @@ export async function POST(req: Request) {
     const supabase = getServiceSupabase();
 
     if (mode === 'register') {
+      // Vérification côté serveur de l'ouverture des inscriptions (en complément de la policy RLS)
+      const { data: settingsRow, error: settingsErr } = await supabase
+        .from('game_settings')
+        .select('registrations_open')
+        .eq('id', 1)
+        .maybeSingle();
+
+      if (
+        !settingsErr &&
+        settingsRow &&
+        (settingsRow as { registrations_open?: boolean }).registrations_open === false
+      ) {
+        return NextResponse.json(
+          { error: "Les inscriptions sont actuellement fermées par l'organisation." },
+          { status: 403 }
+        );
+      }
+
       const escapedName = escapeLikePattern(name);
       const { data: existing } = await supabase
         .from('teams')
@@ -88,22 +106,49 @@ export async function POST(req: Request) {
         );
       }
 
-      const { data: created, error: insertErr } = await supabase
+      const passwordHash = hashPassword(password);
+      let insertRes = await supabase
         .from('teams')
         .insert({
           name,
-          password: hashPassword(password),
+          password: passwordHash,
           current_step: 0,
           beacon_order: [],
+          is_test: false,
         })
         .select('id, name')
         .single();
+
+      // Compatibilité si la colonne is_test n'est pas encore ajoutée dans Supabase
+      if (
+        insertRes.error &&
+        (insertRes.error.code === '42703' || insertRes.error.code === 'PGRST204')
+      ) {
+        insertRes = await supabase
+          .from('teams')
+          .insert({
+            name,
+            password: passwordHash,
+            current_step: 0,
+            beacon_order: [],
+          })
+          .select('id, name')
+          .single();
+      }
+
+      const { data: created, error: insertErr } = insertRes;
 
       if (insertErr || !created) {
         if (insertErr?.code === '23505') {
           return NextResponse.json(
             { error: "Ce nom d'équipe est déjà pris." },
             { status: 409 }
+          );
+        }
+        if (insertErr?.code === '42501') {
+          return NextResponse.json(
+            { error: "Les inscriptions sont actuellement fermées par l'organisation." },
+            { status: 403 }
           );
         }
         return NextResponse.json(

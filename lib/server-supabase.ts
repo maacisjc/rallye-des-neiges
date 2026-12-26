@@ -27,7 +27,25 @@ type TeamRow = {
   password: string;
   current_step: number;
   beacon_order: string[];
+  is_test: boolean;
   created_at: string;
+};
+
+type GameStateRow = {
+  id: number;
+  status: 'waiting' | 'running' | 'finished';
+  is_frozen: boolean;
+  is_final_unlocked: boolean;
+  started_at: string | null;
+  updated_at: string;
+};
+
+type GameSettingsRow = {
+  id: number;
+  planned_start_time: string | null;
+  is_started: boolean;
+  registrations_open: boolean;
+  updated_at: string;
 };
 
 type ScanRow = {
@@ -53,6 +71,9 @@ type MockTables = {
   clues: ClueRow[];
   teams: TeamRow[];
   scans: ScanRow[];
+  game_state: GameStateRow[];
+  game_settings: GameSettingsRow[];
+  lobby_teams: Array<{ name: string }>;
 };
 
 type TableName = keyof MockTables;
@@ -241,6 +262,7 @@ function createSeededMockDb(): MockTables {
         password: hashPassword('ski2026'),
         current_step: 1,
         beacon_order: [b1.id, b2.id, b3.id, b4.id],
+        is_test: false,
         created_at: ts(-50000),
       },
     ],
@@ -261,6 +283,26 @@ function createSeededMockDb(): MockTables {
         gps_alert_reason: null,
       },
     ],
+    game_state: [
+      {
+        id: 1,
+        status: 'waiting',
+        is_frozen: true,
+        is_final_unlocked: false,
+        started_at: null,
+        updated_at: ts(-10000),
+      },
+    ],
+    game_settings: [
+      {
+        id: 1,
+        planned_start_time: ts(30 * 60 * 1000),
+        is_started: false,
+        registrations_open: true,
+        updated_at: ts(-10000),
+      },
+    ],
+    lobby_teams: [],
   };
 }
 
@@ -365,9 +407,18 @@ class MockQueryBuilder implements PromiseLike<QueryResult> {
 
   private execute(): QueryResult {
     const db = getMockDb();
-    const rows = db[this.table] as unknown as GenericRow[];
+    const rows =
+      this.table === 'lobby_teams'
+        ? (db.teams
+            .map((t) => ({ name: t.name }))
+            .sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' })) as unknown as GenericRow[])
+        : ((db[this.table] ?? []) as unknown as GenericRow[]);
 
     try {
+      if (this.table === 'lobby_teams' && this.mode !== 'select') {
+        return { data: null, error: { code: '42501', message: 'lobby_teams is read-only' } };
+      }
+
       if (this.mode === 'insert') {
         const inserted: GenericRow[] = [];
         for (const item of this.insertPayload) {
@@ -377,6 +428,9 @@ class MockQueryBuilder implements PromiseLike<QueryResult> {
             created_at: nowIso,
             ...structuredClone(item),
           };
+          if (this.table === 'teams' && newRow.is_test === undefined) {
+            newRow.is_test = false;
+          }
           if (this.table === 'beacons' && !newRow.token) {
             newRow.token = randomUUID();
           }
@@ -502,6 +556,51 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       return Promise.resolve({ data: { found: false }, error: null });
     }
 
+    const settings = db.game_settings[0] ?? {
+      id: 1,
+      planned_start_time: null,
+      is_started: false,
+      registrations_open: true,
+      updated_at: null,
+    };
+    const state = db.game_state[0] ?? {
+      id: 1,
+      status: settings.is_started ? ('running' as const) : ('waiting' as const),
+      is_frozen: !settings.is_started,
+      is_final_unlocked: false,
+      started_at: null,
+      updated_at: new Date().toISOString(),
+    };
+    const isTest = Boolean(team.is_test);
+    const canAccessGame = settings.is_started || isTest || state.status === 'finished';
+
+    if (!canAccessGame) {
+      return Promise.resolve({
+        data: {
+          found: true,
+          team: {
+            id: team.id,
+            name: team.name,
+            current_step: 0,
+            total_steps: 0,
+            is_test: false,
+          },
+          activeBeacon: null,
+          validatedBeacons: [],
+          unlockedClues: [],
+          isCompleted: false,
+          gameStatus: 'waiting',
+          gameSettings: {
+            planned_start_time: settings.planned_start_time,
+            is_started: settings.is_started,
+            registrations_open: settings.registrations_open,
+            updated_at: settings.updated_at,
+          },
+        },
+        error: null,
+      });
+    }
+
     const totalSteps = team.beacon_order.length;
     const currentStep = Math.min(Math.max(team.current_step, 0), totalSteps);
     const beaconById = new Map(db.beacons.map((b) => [b.id, b]));
@@ -551,11 +650,19 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
           name: team.name,
           current_step: currentStep,
           total_steps: totalSteps,
+          is_test: isTest,
         },
         activeBeacon,
         validatedBeacons,
         unlockedClues,
         isCompleted: totalSteps > 0 && currentStep >= totalSteps,
+        gameStatus: isTest && !settings.is_started ? 'running' : state.status,
+        gameSettings: {
+          planned_start_time: settings.planned_start_time,
+          is_started: settings.is_started,
+          registrations_open: settings.registrations_open,
+          updated_at: settings.updated_at,
+        },
       },
       error: null,
     });
@@ -630,6 +737,23 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
           error: null,
         });
       }
+    }
+
+    const settings = db.game_settings[0];
+    const state = db.game_state[0];
+    const isStarted = Boolean(settings?.is_started);
+    const isTest = Boolean(team.is_test);
+    if (!isStarted && !isTest) {
+      return Promise.resolve({
+        data: { status: 423, error: "Le rallye n'a pas encore commencé." },
+        error: null,
+      });
+    }
+    if (state?.status === 'finished' && !isTest) {
+      return Promise.resolve({
+        data: { status: 423, error: 'Le rallye est terminé.' },
+        error: null,
+      });
     }
 
     const beacon = db.beacons.find((b) => b.token === token);
@@ -864,6 +988,200 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
     });
   }
 
+  if (fnName === 'set_game_settings') {
+    const nowIso = new Date().toISOString();
+    if (!db.game_settings[0]) {
+      db.game_settings.push({
+        id: 1,
+        planned_start_time: null,
+        is_started: false,
+        registrations_open: true,
+        updated_at: nowIso,
+      });
+    }
+    const row = db.game_settings[0];
+    if (typeof params.p_is_started === 'boolean') {
+      row.is_started = params.p_is_started;
+      if (!db.game_state[0]) {
+        db.game_state.push({
+          id: 1,
+          status: row.is_started ? 'running' : 'waiting',
+          is_frozen: !row.is_started,
+          is_final_unlocked: false,
+          started_at: row.is_started ? nowIso : null,
+          updated_at: nowIso,
+        });
+      } else {
+        db.game_state[0].status = row.is_started ? 'running' : 'waiting';
+        db.game_state[0].is_frozen = !row.is_started;
+        db.game_state[0].is_final_unlocked = false;
+        db.game_state[0].started_at = row.is_started
+          ? db.game_state[0].started_at ?? nowIso
+          : null;
+        db.game_state[0].updated_at = nowIso;
+      }
+    }
+    if (typeof params.p_registrations_open === 'boolean') {
+      row.registrations_open = params.p_registrations_open;
+    }
+    if (params.p_clear_planned_start === true) {
+      row.planned_start_time = null;
+    } else if (typeof params.p_planned_start_time === 'string') {
+      row.planned_start_time = params.p_planned_start_time;
+    }
+    row.updated_at = nowIso;
+
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        gameSettings: {
+          planned_start_time: row.planned_start_time,
+          is_started: row.is_started,
+          registrations_open: row.registrations_open,
+          updated_at: row.updated_at,
+        },
+        gameState: {
+          status: row.is_started ? 'running' : 'waiting',
+          updated_at: nowIso,
+        },
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'set_game_status') {
+    const nextStatus = String(params.p_status || '');
+    if (nextStatus !== 'waiting' && nextStatus !== 'running' && nextStatus !== 'finished') {
+      return Promise.resolve({
+        data: { status: 400, error: 'État de partie invalide.' },
+        error: null,
+      });
+    }
+    const nowIso = new Date().toISOString();
+    const isStarted = nextStatus === 'running';
+    db.game_state[0] = {
+      id: 1,
+      status: nextStatus,
+      is_frozen: nextStatus !== 'running',
+      is_final_unlocked: nextStatus === 'finished',
+      started_at:
+        nextStatus === 'running'
+          ? db.game_state[0]?.started_at ?? nowIso
+          : nextStatus === 'waiting'
+            ? null
+            : db.game_state[0]?.started_at ?? null,
+      updated_at: nowIso,
+    };
+    if ((nextStatus === 'waiting' || nextStatus === 'running') && db.game_settings[0]) {
+      db.game_settings[0].is_started = isStarted;
+      db.game_settings[0].updated_at = nowIso;
+    }
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        gameState: { status: nextStatus, updated_at: nowIso },
+        isStarted,
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'set_team_is_test') {
+    const teamId = String(params.p_team_id || '');
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({
+        data: { status: 404, error: 'Équipe introuvable.' },
+        error: null,
+      });
+    }
+    team.is_test = Boolean(params.p_is_test);
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        team: { id: team.id, name: team.name, is_test: team.is_test },
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'reset_all_teams_progress') {
+    const nowIso = new Date().toISOString();
+    const deletedScans = db.scans.length;
+    const resetTeams = db.teams.length;
+    db.scans = [];
+    for (const t of db.teams) {
+      t.current_step = 0;
+    }
+    db.game_state[0] = {
+      id: 1,
+      status: 'waiting',
+      is_frozen: true,
+      is_final_unlocked: false,
+      started_at: null,
+      updated_at: nowIso,
+    };
+    if (db.game_settings[0]) {
+      db.game_settings[0].is_started = false;
+      db.game_settings[0].updated_at = nowIso;
+    }
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        resetTeams,
+        deletedScans,
+        gameStatus: 'waiting',
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'reset_team_progress') {
+    const teamId = String(params.p_team_id || '');
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({ data: { status: 404, error: 'Équipe introuvable.' }, error: null });
+    }
+    const before = db.scans.length;
+    db.scans = db.scans.filter((s) => s.team_id !== teamId);
+    team.current_step = 0;
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        teamId: team.id,
+        teamName: team.name,
+        deletedScans: before - db.scans.length,
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'delete_team_cascade') {
+    const teamId = String(params.p_team_id || '');
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({ data: { status: 404, error: 'Équipe introuvable.' }, error: null });
+    }
+    const before = db.scans.length;
+    db.scans = db.scans.filter((s) => s.team_id !== teamId);
+    db.teams = db.teams.filter((t) => t.id !== teamId);
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        teamId: team.id,
+        teamName: team.name,
+        deletedScans: before - db.scans.length,
+      },
+      error: null,
+    });
+  }
+
   return Promise.resolve({
     data: null,
     error: { code: 'PGRST202', message: `Unknown RPC ${fnName}` },
@@ -897,13 +1215,13 @@ export function getSessionCookieOptions(req: Request, maxAge: number) {
     origin.startsWith('https://') ||
     referer.startsWith('https://');
 
-    return {
-      httpOnly: true,
-      sameSite: 'lax' as const,
-      secure: isHttps,
-      path: '/',
-      maxAge,
-    };
+  return {
+    httpOnly: true,
+    sameSite: isHttps ? ('none' as const) : ('lax' as const),
+    secure: isHttps,
+    path: '/',
+    maxAge,
+  };
 }
 
 export function isSameOriginRequest(req: Request): boolean {

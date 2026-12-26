@@ -5,6 +5,7 @@ import {
   getServiceSupabase,
 } from '@/lib/server-supabase';
 import type {
+  GameSettings,
   GameStatus,
   PublicBeacon,
   TeamStateResponse,
@@ -15,6 +16,7 @@ import type {
 type DashboardRpcResult = Omit<TeamStateResponse, 'gameStatus'> & {
   found: boolean;
   gameStatus?: string | null;
+  gameSettings?: Partial<GameSettings> | null;
 };
 
 type GameStateRow = {
@@ -23,8 +25,15 @@ type GameStateRow = {
   is_final_unlocked?: boolean | null;
 };
 
+type GameSettingsRow = {
+  planned_start_time?: string | null;
+  is_started?: boolean | null;
+  registrations_open?: boolean | null;
+  updated_at?: string | null;
+};
+
 function resolveGameStatus(row: GameStateRow | null | undefined): GameStatus {
-  if (!row) return 'running';
+  if (!row) return 'waiting';
   if (row.status === 'waiting' || row.status === 'running' || row.status === 'finished') {
     return row.status;
   }
@@ -35,6 +44,26 @@ function resolveGameStatus(row: GameStateRow | null | undefined): GameStatus {
 
 function isValidGameStatus(value: unknown): value is GameStatus {
   return value === 'waiting' || value === 'running' || value === 'finished';
+}
+
+function normalizeGameSettings(
+  row: GameSettingsRow | null | undefined,
+  fallbackStatus: GameStatus
+): GameSettings {
+  if (!row) {
+    return {
+      planned_start_time: null,
+      is_started: fallbackStatus === 'running',
+      registrations_open: true,
+      updated_at: null,
+    };
+  }
+  return {
+    planned_start_time: row.planned_start_time ?? null,
+    is_started: Boolean(row.is_started),
+    registrations_open: row.registrations_open !== false,
+    updated_at: row.updated_at ?? null,
+  };
 }
 
 export async function GET(req: Request) {
@@ -48,17 +77,26 @@ export async function GET(req: Request) {
   try {
     const supabase = getServiceSupabase();
 
-    // 1. Chemin rapide : 1 seule RPC PostgreSQL (lecture game_state en parallèle si RPC non encore mise à jour)
-    const [{ data: rpcData, error: rpcErr }, gameStateRes] = await Promise.all([
+    // 1. Chemin rapide : RPC + lecture game_state / game_settings en parallèle
+    const [{ data: rpcData, error: rpcErr }, gameStateRes, gameSettingsRes] = await Promise.all([
       supabase.rpc('get_team_dashboard_state', {
         p_team_id: teamId,
       }),
       supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
+      supabase
+        .from('game_settings')
+        .select('planned_start_time, is_started, registrations_open, updated_at')
+        .eq('id', 1)
+        .maybeSingle(),
     ]);
 
     const fallbackGameStatus: GameStatus = gameStateRes.error
-      ? 'running'
+      ? 'waiting'
       : resolveGameStatus(gameStateRes.data as GameStateRow | null);
+
+    const fetchedSettings: GameSettings = gameSettingsRes.error
+      ? normalizeGameSettings(null, fallbackGameStatus)
+      : normalizeGameSettings(gameSettingsRes.data as GameSettingsRow | null, fallbackGameStatus);
 
     if (!rpcErr && rpcData) {
       const result = rpcData as DashboardRpcResult;
@@ -68,17 +106,71 @@ export async function GET(req: Request) {
         return res;
       }
 
+      const gameSettings: GameSettings = result.gameSettings
+        ? {
+            planned_start_time:
+              result.gameSettings.planned_start_time ?? fetchedSettings.planned_start_time,
+            is_started:
+              typeof result.gameSettings.is_started === 'boolean'
+                ? result.gameSettings.is_started
+                : fetchedSettings.is_started,
+            registrations_open:
+              typeof result.gameSettings.registrations_open === 'boolean'
+                ? result.gameSettings.registrations_open
+                : fetchedSettings.registrations_open,
+            updated_at: result.gameSettings.updated_at ?? fetchedSettings.updated_at,
+          }
+        : fetchedSettings;
+
+      let isTest = Boolean(result.team?.is_test);
+      if (result.team?.is_test === undefined) {
+        const { data: teamFlag } = await supabase
+          .from('teams')
+          .select('is_test')
+          .eq('id', teamId)
+          .maybeSingle();
+        if (teamFlag && typeof (teamFlag as { is_test?: boolean }).is_test === 'boolean') {
+          isTest = Boolean((teamFlag as { is_test?: boolean }).is_test);
+        }
+      }
+
       const gameStatus: GameStatus = isValidGameStatus(result.gameStatus)
         ? result.gameStatus
         : fallbackGameStatus;
 
+      const canAccessGame =
+        gameSettings.is_started || isTest || gameStatus === 'finished';
+
+      // Verrouillage backend strict : aucune balise, coordonnée ni indice tant que le jeu n'est pas lancé
+      if (!canAccessGame) {
+        return NextResponse.json({
+          team: {
+            id: result.team.id,
+            name: result.team.name,
+            current_step: 0,
+            total_steps: 0,
+            is_test: false,
+          },
+          activeBeacon: null,
+          validatedBeacons: [],
+          unlockedClues: [],
+          isCompleted: false,
+          gameStatus: 'waiting',
+          gameSettings,
+        });
+      }
+
       return NextResponse.json({
-        team: result.team,
+        team: {
+          ...result.team,
+          is_test: isTest,
+        },
         activeBeacon: result.activeBeacon ?? null,
         validatedBeacons: result.validatedBeacons ?? [],
         unlockedClues: result.unlockedClues ?? [],
         isCompleted: Boolean(result.isCompleted),
-        gameStatus,
+        gameStatus: isTest && !gameSettings.is_started ? 'running' : gameStatus,
+        gameSettings,
       });
     }
 
@@ -87,17 +179,66 @@ export async function GET(req: Request) {
     }
 
     // 2. Fallback si get_team_dashboard_state n'est pas encore déployée
+    let teamRes = await supabase
+      .from('teams')
+      .select('id, name, current_step, beacon_order, is_test')
+      .eq('id', teamId)
+      .maybeSingle();
+
+    if (
+      teamRes.error &&
+      (teamRes.error.code === '42703' || teamRes.error.code === 'PGRST204')
+    ) {
+      teamRes = (await supabase
+        .from('teams')
+        .select('id, name, current_step, beacon_order')
+        .eq('id', teamId)
+        .maybeSingle()) as typeof teamRes;
+    }
+
+    if (teamRes.error) throw teamRes.error;
+    const team = teamRes.data as {
+      id: string;
+      name: string;
+      current_step: number;
+      beacon_order: string[];
+      is_test?: boolean;
+    } | null;
+
+    if (!team) {
+      const res = NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+      res.cookies.delete(TEAM_COOKIE_NAME);
+      return res;
+    }
+
+    const isTest = Boolean(team.is_test);
+    const canAccessGame =
+      fetchedSettings.is_started || isTest || fallbackGameStatus === 'finished';
+
+    // Verrouillage backend strict : ne même pas interroger les tables balises/indices avant le départ
+    if (!canAccessGame) {
+      return NextResponse.json({
+        team: {
+          id: team.id,
+          name: team.name,
+          current_step: 0,
+          total_steps: 0,
+          is_test: false,
+        },
+        activeBeacon: null,
+        validatedBeacons: [],
+        unlockedClues: [],
+        isCompleted: false,
+        gameStatus: 'waiting',
+        gameSettings: fetchedSettings,
+      });
+    }
+
     const [
-      { data: team, error: teamErr },
       { data: beaconsData, error: bErr },
       { data: cluesData, error: cErr },
       { data: scansData, error: sErr },
     ] = await Promise.all([
-      supabase
-        .from('teams')
-        .select('id, name, current_step, beacon_order')
-        .eq('id', teamId)
-        .maybeSingle(),
       supabase.from('beacons').select('id, name, latitude, longitude'),
       supabase.from('clues').select('step_number, content').order('step_number', { ascending: true }),
       supabase
@@ -107,12 +248,6 @@ export async function GET(req: Request) {
         .order('step_number', { ascending: true }),
     ]);
 
-    if (teamErr) throw teamErr;
-    if (!team) {
-      const res = NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
-      res.cookies.delete(TEAM_COOKIE_NAME);
-      return res;
-    }
     if (bErr) throw bErr;
     if (cErr) throw cErr;
     if (sErr) throw sErr;
@@ -156,12 +291,14 @@ export async function GET(req: Request) {
         name: team.name,
         current_step: currentStep,
         total_steps: totalSteps,
+        is_test: isTest,
       },
       activeBeacon,
       validatedBeacons,
       unlockedClues,
       isCompleted,
-      gameStatus: fallbackGameStatus,
+      gameStatus: isTest && !fetchedSettings.is_started ? 'running' : fallbackGameStatus,
+      gameSettings: fetchedSettings,
     });
   } catch {
     return NextResponse.json(

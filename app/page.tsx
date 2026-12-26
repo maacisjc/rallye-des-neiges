@@ -70,6 +70,8 @@ function HomeContent() {
   const [submittingAuth, setSubmittingAuth] = useState(false);
 
   const [loading, setLoading] = useState(true);
+  const [redirectingToLobby, setRedirectingToLobby] = useState(false);
+  const [registrationsOpen, setRegistrationsOpen] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [teamState, setTeamState] = useState<TeamStateResponse | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -89,6 +91,7 @@ function HomeContent() {
   const lastTeamStepRef = useRef<{ id: string; step: number } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initializedCluesCollapseRef = useRef(false);
+  const redirectingToLobbyRef = useRef(false);
 
   const handlePositionChange = useCallback((pos: [number, number] | null) => {
     setUserPos(pos);
@@ -138,6 +141,19 @@ function HomeContent() {
           // Ignore storage errors
         }
 
+        const mustWaitInLobby =
+          data.gameSettings?.is_started === false &&
+          !data.team.is_test &&
+          data.gameStatus !== 'finished';
+        if (mustWaitInLobby) {
+          redirectingToLobbyRef.current = true;
+          lastStateJsonRef.current = null;
+          lastTeamStepRef.current = null;
+          setRedirectingToLobby(true);
+          router.replace('/lobby');
+          return;
+        }
+
         const nextJson = JSON.stringify(data);
         if (nextJson === lastStateJsonRef.current) {
           return;
@@ -167,11 +183,13 @@ function HomeContent() {
       } catch {
         // Ignore transient network errors during background polling
       } finally {
-        setLoading(false);
+        if (!redirectingToLobbyRef.current) {
+          setLoading(false);
+        }
         if (showSpinner) setRefreshing(false);
       }
     },
-    [showTemporaryNotice]
+    [router, showTemporaryNotice]
   );
 
   const syncOfflineScans = useCallback(async () => {
@@ -332,6 +350,24 @@ function HomeContent() {
     };
   }, []);
 
+  // Vérifier si les inscriptions sont ouvertes lorsque l'utilisateur est déconnecté
+  useEffect(() => {
+    if (loading || teamState || redirectingToLobby) return;
+    let active = true;
+    fetch('/api/lobby', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { settings?: { registrations_open?: boolean } } | null) => {
+        if (!active || !data?.settings) return;
+        setRegistrationsOpen(data.settings.registrations_open !== false);
+      })
+      .catch(() => {
+        // Ignore network errors — the API still enforces registrations_open server-side
+      });
+    return () => {
+      active = false;
+    };
+  }, [loading, teamState, redirectingToLobby]);
+
   const handleTeamAuth = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthError('');
@@ -407,12 +443,12 @@ function HomeContent() {
     });
   };
 
-  if (loading) {
+  if (loading || redirectingToLobby) {
     return (
       <div className="min-h-dvh bg-alpine-topo text-slate-900 flex items-center justify-center p-6">
         <div className="bg-white border border-slate-200 rounded-2xl px-6 py-4 shadow-sm flex items-center gap-3 text-sm font-semibold text-slate-700">
           <RefreshIcon size={18} className="animate-spin text-blue-700" />
-          Chargement du rallye…
+          {redirectingToLobby ? "Redirection vers la salle d'attente…" : 'Chargement du rallye…'}
         </div>
       </div>
     );
@@ -476,6 +512,19 @@ function HomeContent() {
                   Créer une équipe
                 </button>
               </div>
+
+              {authMode === 'register' && !registrationsOpen && (
+                <div
+                  role="status"
+                  className="mb-4 flex items-start gap-2.5 text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3.5 py-2.5 text-sm font-medium"
+                >
+                  <ClockIcon size={18} className="shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    Les inscriptions sont actuellement fermées par l&apos;organisation. Tu peux
+                    toujours te connecter si ton équipe est déjà inscrite.
+                  </span>
+                </div>
+              )}
 
               <form onSubmit={handleTeamAuth} className="space-y-4">
                 <div>
@@ -547,7 +596,7 @@ function HomeContent() {
 
                 <button
                   type="submit"
-                  disabled={submittingAuth}
+                  disabled={submittingAuth || (authMode === 'register' && !registrationsOpen)}
                   className={`w-full min-h-[52px] px-4 py-3 rounded-xl font-bold text-base text-white shadow-sm transition active:scale-[0.99] disabled:opacity-60 flex items-center justify-center gap-2 ${
                     authMode === 'register'
                       ? 'bg-orange-600 hover:bg-orange-700'
@@ -560,7 +609,11 @@ function HomeContent() {
                       Chargement...
                     </>
                   ) : authMode === 'register' ? (
-                    'Créer et rejoindre la course'
+                    registrationsOpen ? (
+                      'Créer et rejoindre la course'
+                    ) : (
+                      'Inscriptions fermées'
+                    )
                   ) : (
                     'Rejoindre la course'
                   )}
@@ -669,11 +722,18 @@ function HomeContent() {
               </div>
             </div>
 
-            <span
-              className={`shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold border ${gameStatusBadgeClass}`}
-            >
-              {gameStatusLabel}
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {team.is_test && teamState.gameSettings?.is_started === false && (
+                <span className="px-2 py-1 rounded-full text-[10px] font-bold uppercase tracking-wide border bg-indigo-50 text-indigo-700 border-indigo-200">
+                  Mode Test
+                </span>
+              )}
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${gameStatusBadgeClass}`}
+              >
+                {gameStatusLabel}
+              </span>
+            </div>
           </div>
 
           {/* Barre de progression segmentée */}
