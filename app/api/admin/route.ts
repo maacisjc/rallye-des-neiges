@@ -293,6 +293,12 @@ export async function GET(req: Request) {
           gameState.status === 'running'
         );
 
+    const testTeamIds = new Set<string>(
+      enrichedTeams.filter((t) => t.is_test).map((t) => t.id)
+    );
+    const gameScansCount = scans.filter((s) => !testTeamIds.has(s.team_id)).length;
+    const testScansCount = scans.length - gameScansCount;
+
     return NextResponse.json({
       beacons: beacons || [],
       clues: clues || [],
@@ -300,7 +306,8 @@ export async function GET(req: Request) {
       gpsAlerts,
       gameState,
       gameSettings,
-      scansCount: scans.length,
+      scansCount: gameScansCount,
+      testScansCount,
     });
   } catch {
     return NextResponse.json(
@@ -459,20 +466,40 @@ export async function POST(req: Request) {
 
       const [
         { data: beacons, error: bErr },
-        { data: teams, error: tErr },
-        { count: existingScansCount, error: sErr },
+        teamsRes,
+        scansRes,
         { data: gameStateRow, error: gsErr },
       ] = await Promise.all([
         supabase.from('beacons').select('id'),
-        supabase.from('teams').select('id'),
-        supabase.from('scans').select('id', { count: 'exact', head: true }),
+        supabase.from('teams').select('id, is_test'),
+        supabase.from('scans').select('team_id'),
         supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
       ]);
 
+      let teamsData: Array<{ id: string; is_test?: boolean | null }> = [];
+      if (teamsRes.error) {
+        if (teamsRes.error.code === '42703' || teamsRes.error.code === 'PGRST204') {
+          const fallbackTeamsRes = await supabase.from('teams').select('id');
+          if (fallbackTeamsRes.error) throw fallbackTeamsRes.error;
+          teamsData = (fallbackTeamsRes.data || []) as Array<{ id: string }>;
+        } else {
+          throw teamsRes.error;
+        }
+      } else {
+        teamsData = (teamsRes.data || []) as Array<{ id: string; is_test?: boolean | null }>;
+      }
+
       if (bErr) throw bErr;
-      if (tErr) throw tErr;
-      if (sErr) throw sErr;
+      if (scansRes.error) throw scansRes.error;
       if (gsErr) throw gsErr;
+
+      const gameTeams = teamsData.filter((t) => !t.is_test);
+      const testTeamIdSet = new Set<string>(
+        teamsData.filter((t) => Boolean(t.is_test)).map((t) => t.id)
+      );
+      const existingGameScansCount = (scansRes.data || []).filter(
+        (s) => !testTeamIdSet.has(s.team_id as string)
+      ).length;
 
       const currentGameState = deriveGameState(
         (gameStateRow as {
@@ -490,17 +517,17 @@ export async function POST(req: Request) {
         );
       }
 
-      if (!forceReset && (existingScansCount ?? 0) > 0) {
+      if (!forceReset && existingGameScansCount > 0) {
         return NextResponse.json(
           {
-            error: `Impossible de régénérer les parcours : ${existingScansCount} scan(s) déjà enregistré(s).`,
+            error: `Impossible de régénérer les parcours : ${existingGameScansCount} scan(s) d'équipes du jeu déjà enregistré(s).`,
           },
           { status: 409 }
         );
       }
 
       const beaconIds = (beacons || []).map((b) => b.id as string);
-      const teamIds = (teams || []).map((t) => t.id as string);
+      const teamIds = gameTeams.map((t) => t.id);
 
       if (beaconIds.length === 0) {
         return NextResponse.json(
@@ -510,7 +537,7 @@ export async function POST(req: Request) {
       }
       if (teamIds.length === 0) {
         return NextResponse.json(
-          { error: 'Aucune équipe inscrite pour le moment.' },
+          { error: 'Aucune équipe du jeu inscrite (les équipes de test sont gérées séparément).' },
           { status: 400 }
         );
       }
@@ -536,10 +563,11 @@ export async function POST(req: Request) {
       });
       if (rpcErr) {
         console.error('assign_team_routes RPC error:', rpcErr);
-        return NextResponse.json(
-          { error: rpcErr.message || 'Erreur atomique lors de la génération des parcours.' },
-          { status: 500 }
-        );
+        const msg =
+          typeof rpcErr.message === 'string' && rpcErr.message.includes('scan(s) déjà enregistré(s)')
+            ? 'Des scans d’équipes de test bloquent encore l’ancienne fonction SQL. Réinitialise l’équipe de test ou ré-exécute la migration 20261226_lobby_rls.sql.'
+            : rpcErr.message || 'Erreur atomique lors de la génération des parcours.';
+        return NextResponse.json({ error: msg }, { status: 500 });
       }
 
       return NextResponse.json({

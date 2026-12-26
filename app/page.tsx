@@ -121,6 +121,8 @@ function HomeContent() {
         });
         if (!res.ok) {
           if (res.status === 401 || res.status === 404) {
+            redirectingToLobbyRef.current = false;
+            setRedirectingToLobby(false);
             lastStateJsonRef.current = null;
             lastTeamStepRef.current = null;
             try {
@@ -146,12 +148,20 @@ function HomeContent() {
           !data.team.is_test &&
           data.gameStatus !== 'finished';
         if (mustWaitInLobby) {
-          redirectingToLobbyRef.current = true;
-          lastStateJsonRef.current = null;
-          lastTeamStepRef.current = null;
-          setRedirectingToLobby(true);
-          router.replace('/lobby');
+          if (!redirectingToLobbyRef.current) {
+            redirectingToLobbyRef.current = true;
+            lastStateJsonRef.current = null;
+            lastTeamStepRef.current = null;
+            setRedirectingToLobby(true);
+            window.location.replace('/lobby');
+          }
           return;
+        }
+
+        // Sécurité : si le composant est restauré par le cache Next.js après le top départ, libérer immédiatement l'écran
+        if (redirectingToLobbyRef.current) {
+          redirectingToLobbyRef.current = false;
+          setRedirectingToLobby(false);
         }
 
         const nextJson = JSON.stringify(data);
@@ -189,7 +199,7 @@ function HomeContent() {
         if (showSpinner) setRefreshing(false);
       }
     },
-    [router, showTemporaryNotice]
+    [showTemporaryNotice]
   );
 
   const syncOfflineScans = useCallback(async () => {
@@ -306,7 +316,7 @@ function HomeContent() {
     const onOnline = () => {
       void syncOfflineScans();
     };
-    const onFocusOrVisible = () => {
+    const onVisibleReload = () => {
       if (!document.hidden) {
         void syncOfflineScans();
         void loadTeamState({ notifyOnAdvance: Boolean(lastTeamStepRef.current) });
@@ -314,14 +324,17 @@ function HomeContent() {
     };
 
     window.addEventListener('online', onOnline);
-    window.addEventListener('focus', onFocusOrVisible);
-    document.addEventListener('visibilitychange', onFocusOrVisible);
+    window.addEventListener('focus', onVisibleReload);
+    window.addEventListener('pageshow', onVisibleReload);
+    document.addEventListener('visibilitychange', onVisibleReload);
 
     return () => {
       active = false;
+      redirectingToLobbyRef.current = false;
       window.removeEventListener('online', onOnline);
-      window.removeEventListener('focus', onFocusOrVisible);
-      document.removeEventListener('visibilitychange', onFocusOrVisible);
+      window.removeEventListener('focus', onVisibleReload);
+      window.removeEventListener('pageshow', onVisibleReload);
+      document.removeEventListener('visibilitychange', onVisibleReload);
     };
   }, [loadTeamState, syncOfflineScans]);
 

@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useRouter } from 'next/navigation';
 import Image from 'next/image';
 import {
   ClockIcon,
@@ -26,8 +25,6 @@ function formatCountdown(remainingMs: number): string {
 }
 
 export default function LobbyClient() {
-  const router = useRouter();
-
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [teamName, setTeamName] = useState<string>('');
@@ -50,8 +47,8 @@ export default function LobbyClient() {
     if (redirectedRef.current) return;
     redirectedRef.current = true;
     setRedirectingToGame(true);
-    router.replace('/');
-  }, [router]);
+    window.location.replace('/');
+  }, []);
 
   const loadLobbyData = useCallback(
     async (options?: { manual?: boolean }) => {
@@ -71,7 +68,7 @@ export default function LobbyClient() {
         ]);
 
         if (teamRes.status === 401 || teamRes.status === 404) {
-          router.replace('/');
+          window.location.replace('/');
           return;
         }
 
@@ -110,6 +107,11 @@ export default function LobbyClient() {
             return;
           }
         }
+
+        if (redirectedRef.current) {
+          redirectedRef.current = false;
+          setRedirectingToGame(false);
+        }
       } catch {
         // Erreur réseau transitoire : on conserve l'affichage courant
       } finally {
@@ -117,7 +119,7 @@ export default function LobbyClient() {
         if (manual) setRefreshing(false);
       }
     },
-    [goToGame, router]
+    [goToGame]
   );
 
   // Chargement initial + événements focus / retour réseau
@@ -137,12 +139,15 @@ export default function LobbyClient() {
 
     window.addEventListener('online', onVisibleOrOnline);
     window.addEventListener('focus', onVisibleOrOnline);
+    window.addEventListener('pageshow', onVisibleOrOnline);
     document.addEventListener('visibilitychange', onVisibleOrOnline);
 
     return () => {
       active = false;
+      redirectedRef.current = false;
       window.removeEventListener('online', onVisibleOrOnline);
       window.removeEventListener('focus', onVisibleOrOnline);
+      window.removeEventListener('pageshow', onVisibleOrOnline);
       document.removeEventListener('visibilitychange', onVisibleOrOnline);
     };
   }, [loadLobbyData]);
@@ -243,7 +248,7 @@ export default function LobbyClient() {
     } catch {
       // Ignore
     }
-    router.replace('/');
+    window.location.replace('/');
   };
 
   if (loading || redirectingToGame) {

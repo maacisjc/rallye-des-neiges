@@ -44,6 +44,7 @@ export default function AdminTeamDetailClient({
   const [resetting, setResetting] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [updatingPassword, setUpdatingPassword] = useState(false);
+  const [togglingTest, setTogglingTest] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   // Modals de confirmation pour actions destructives
@@ -260,6 +261,48 @@ export default function AdminTeamDetailClient({
     }
   };
 
+  const handleToggleIsTest = async () => {
+    if (!detail) return;
+    const nextIsTest = !detail.team.is_test;
+    setTogglingTest(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'set_team_is_test',
+          teamId: detail.team.id,
+          isTest: nextIsTest,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMsg({
+          text: data.error || "Impossible de modifier le statut d'équipe test.",
+          tone: 'error',
+        });
+        return;
+      }
+      setDetail((prev) =>
+        prev ? { ...prev, team: { ...prev.team, is_test: nextIsTest } } : prev
+      );
+      setStatusMsg({
+        text: nextIsTest
+          ? `« ${detail.team.name} » est désormais dans la section Équipes de test.`
+          : `« ${detail.team.name} » est remise dans les Équipes du jeu.`,
+        tone: 'success',
+      });
+    } catch {
+      setStatusMsg({
+        text: 'Erreur réseau lors du changement de statut.',
+        tone: 'error',
+      });
+    } finally {
+      setTogglingTest(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="min-h-dvh bg-slate-950 text-slate-300 flex items-center justify-center gap-2.5 text-sm font-semibold">
@@ -381,13 +424,38 @@ export default function AdminTeamDetailClient({
             {/* STATUT ÉQUIPE */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
               {/* Badge Statut équipe */}
-              <div>
-                <h2 className="text-lg font-bold mb-2">Statut équipe</h2>
-                <span
-                  className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${teamStatusClass}`}
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold mb-2">Statut équipe</h2>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${teamStatusClass}`}
+                    >
+                      {teamStatusLabel}
+                    </span>
+                    {detail.team.is_test && (
+                      <span className="text-xs font-bold uppercase px-2.5 py-1 rounded-lg border bg-indigo-500/20 border-indigo-400/40 text-indigo-200">
+                        Équipe de test
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={togglingTest}
+                  onClick={() => void handleToggleIsTest()}
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border transition disabled:opacity-50 ${
+                    detail.team.is_test
+                      ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 hover:bg-indigo-600/35'
+                      : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
+                  }`}
                 >
-                  {teamStatusLabel}
-                </span>
+                  {togglingTest
+                    ? '…'
+                    : detail.team.is_test
+                      ? 'Remettre dans le jeu'
+                      : 'Passer en test'}
+                </button>
               </div>
 
               {/* Badge Statut global de la partie (séparé) */}

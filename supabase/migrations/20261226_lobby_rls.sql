@@ -122,6 +122,7 @@ $$;
 CREATE OR REPLACE VIEW public.lobby_teams AS
 SELECT name
 FROM public.teams
+WHERE COALESCE(is_test, false) = false
 ORDER BY LOWER(name) ASC;
 
 -- ----------------------------------------------------------------------------
@@ -887,6 +888,74 @@ BEGIN
 END;
 $$;
 
+-- 7f-bis. Génération des parcours : ignore les scans des équipes de test et préserve leurs parcours
+CREATE OR REPLACE FUNCTION public.assign_team_routes(
+  p_routes jsonb,
+  p_force_reset boolean DEFAULT false
+)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+  v_item jsonb;
+  v_team_id uuid;
+  v_team_ids uuid[] := ARRAY[]::uuid[];
+  v_order uuid[];
+  v_game_status text := 'waiting';
+  v_scans_count integer := 0;
+BEGIN
+  IF NOT COALESCE(p_force_reset, false) THEN
+    SELECT COALESCE(
+      status,
+      CASE
+        WHEN is_final_unlocked THEN 'finished'
+        WHEN is_frozen THEN 'waiting'
+        ELSE 'running'
+      END
+    )
+    INTO v_game_status
+    FROM public.game_state
+    WHERE id = 1;
+
+    SELECT COUNT(*)::integer
+    INTO v_scans_count
+    FROM public.scans s
+    JOIN public.teams t ON t.id = s.team_id
+    WHERE COALESCE(t.is_test, false) = false;
+
+    IF v_game_status = 'running' THEN
+      RAISE EXCEPTION 'Impossible de régénérer les parcours pendant une partie en cours (utilisez p_force_reset = true si voulu).';
+    END IF;
+
+    IF v_scans_count > 0 THEN
+      RAISE EXCEPTION 'Impossible de régénérer les parcours : % scan(s) d''équipes du jeu déjà enregistré(s).', v_scans_count;
+    END IF;
+  END IF;
+
+  SELECT COALESCE(array_agg((item->>'teamId')::uuid), ARRAY[]::uuid[])
+  INTO v_team_ids
+  FROM jsonb_array_elements(p_routes) AS item;
+
+  IF array_length(v_team_ids, 1) > 0 THEN
+    DELETE FROM public.scans WHERE team_id = ANY(v_team_ids);
+  END IF;
+
+  FOR v_item IN SELECT * FROM jsonb_array_elements(p_routes)
+  LOOP
+    v_team_id := (v_item->>'teamId')::uuid;
+    SELECT ARRAY(SELECT jsonb_array_elements_text(v_item->'beaconOrder')::uuid)
+    INTO v_order;
+
+    UPDATE public.teams
+    SET beacon_order = v_order,
+        current_step = 0
+    WHERE id = v_team_id;
+  END LOOP;
+END;
+$$;
+
 -- 7g. Verrouillage EXECUTE sur les nouvelles/mises à jour RPCs
 REVOKE ALL ON FUNCTION public.is_game_started() FROM PUBLIC;
 REVOKE ALL ON FUNCTION public.are_registrations_open() FROM PUBLIC;
@@ -901,6 +970,7 @@ REVOKE ALL ON FUNCTION public.set_game_status(text) FROM PUBLIC, anon, authentic
 REVOKE ALL ON FUNCTION public.reset_all_teams_progress() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.get_team_dashboard_state(uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.validate_beacon_scan(uuid, uuid, timestamptz, double precision, double precision, double precision, text, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.assign_team_routes(jsonb, boolean) FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION public.set_game_settings(boolean, timestamptz, boolean, boolean) TO service_role;
 GRANT EXECUTE ON FUNCTION public.set_team_is_test(uuid, boolean) TO service_role;
@@ -908,3 +978,4 @@ GRANT EXECUTE ON FUNCTION public.set_game_status(text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.reset_all_teams_progress() TO service_role;
 GRANT EXECUTE ON FUNCTION public.get_team_dashboard_state(uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.validate_beacon_scan(uuid, uuid, timestamptz, double precision, double precision, double precision, text, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.assign_team_routes(jsonb, boolean) TO service_role;

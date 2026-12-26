@@ -112,6 +112,7 @@ export default function AdminPage() {
   const [teams, setTeams] = useState<AdminTeam[]>([]);
   const [gpsAlerts, setGpsAlerts] = useState<AdminGpsAlert[]>([]);
   const [scansCount, setScansCount] = useState(0);
+  const [testScansCount, setTestScansCount] = useState(0);
   const [gameState, setGameState] = useState<GameState>({
     status: 'running',
     updated_at: null,
@@ -198,6 +199,9 @@ export default function AdminPage() {
         setGpsAlerts((data.gpsAlerts || []) as AdminGpsAlert[]);
         if (typeof data.scansCount === 'number') {
           setScansCount(data.scansCount);
+        }
+        if (typeof data.testScansCount === 'number') {
+          setTestScansCount(data.testScansCount);
         }
         if (data.gameState) {
           setGameState(data.gameState as GameState);
@@ -421,10 +425,11 @@ export default function AdminPage() {
       );
       notify(
         nextIsTest
-          ? `« ${team.name} » peut désormais tester le parcours avant le départ.`
-          : `« ${team.name} » est de nouveau soumise à la salle d'attente.`,
+          ? `« ${team.name} » a été déplacée dans la section Équipes de test.`
+          : `« ${team.name} » a été remise dans la section Équipes du jeu.`,
         'success'
       );
+      await fetchAdminData({ silent: true });
     } catch {
       notify('Erreur réseau lors du changement de statut test.', 'error');
     } finally {
@@ -779,13 +784,14 @@ export default function AdminPage() {
       return;
     }
 
-    const hasExistingRoutes = teams.some(
+    const officialTeams = teams.filter((t) => !t.is_test);
+    const hasExistingRoutes = officialTeams.some(
       (t) => (t.beacon_order && t.beacon_order.length > 0) || t.current_step > 0
     );
     if (
       hasExistingRoutes &&
       !window.confirm(
-        'Des parcours existent déjà. Générer de nouveaux parcours va réinitialiser la progression de toutes les équipes à 0. Continuer ?'
+        'Des parcours existent déjà pour les équipes du jeu. Générer de nouveaux parcours va réinitialiser leur progression à 0 (les équipes de test ne sont pas impactées). Continuer ?'
       )
     ) {
       return;
@@ -1001,6 +1007,12 @@ export default function AdminPage() {
     );
   }
 
+  const gameTeams = teams.filter((t) => !t.is_test);
+  const testTeams = teams.filter((t) => Boolean(t.is_test));
+  const testTeamIds = new Set(testTeams.map((t) => t.id));
+  const gameGpsAlerts = gpsAlerts.filter((a) => !testTeamIds.has(a.team_id));
+  const testGpsAlerts = gpsAlerts.filter((a) => testTeamIds.has(a.team_id));
+
   const outOfZoneCount = beacons.filter((b) => {
     const z = getBeaconZoneStatus(b.latitude, b.longitude);
     return z.hasCoords && !z.inZone;
@@ -1009,7 +1021,7 @@ export default function AdminPage() {
   const canGenerateRoutes = gameState.status !== 'running' && scansCount === 0;
   const startDistribution = beacons
     .map((b) => {
-      const count = teams.filter(
+      const count = gameTeams.filter(
         (t) => Array.isArray(t.beacon_order) && t.beacon_order[0] === b.id
       ).length;
       return { id: b.id, name: b.name, count };
@@ -1020,7 +1032,7 @@ export default function AdminPage() {
     {
       id: 'live',
       label: 'Live',
-      badge: gpsAlerts.length > 0 ? gpsAlerts.length : undefined,
+      badge: gameGpsAlerts.length > 0 ? gameGpsAlerts.length : undefined,
       icon: <ActivityIcon size={15} />,
     },
     {
@@ -1038,12 +1050,12 @@ export default function AdminPage() {
     {
       id: 'teams',
       label: 'Équipes',
-      badge: teams.length,
+      badge: gameTeams.length,
       icon: <UsersIcon size={15} />,
     },
   ];
 
-  const completedTeamsCount = teams.filter((t) => {
+  const completedTeamsCount = gameTeams.filter((t) => {
     const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
     return total > 0 && t.current_step >= total;
   }).length;
@@ -1083,7 +1095,13 @@ export default function AdminPage() {
                 </h1>
                 <p className="text-[11px] text-slate-400 tabular-nums">
                   {plural(beacons.length, 'balise')} • {plural(clues.length, 'indice')} •{' '}
-                  {plural(teams.length, 'équipe')}
+                  {plural(gameTeams.length, 'équipe')}
+                  {testTeams.length > 0 && (
+                    <span className="text-indigo-300">
+                      {' '}
+                      (+{testTeams.length} test)
+                    </span>
+                  )}
                   {lastUpdatedAt && (
                     <span className="hidden sm:inline">
                       {' '}
@@ -1220,8 +1238,13 @@ export default function AdminPage() {
                   Équipes
                 </p>
                 <p className="text-2xl font-extrabold text-white mt-1 tabular-nums">
-                  {teams.length}
+                  {gameTeams.length}
                 </p>
+                {testTeams.length > 0 && (
+                  <p className="text-[10px] text-indigo-300 font-medium mt-0.5 tabular-nums">
+                    +{plural(testTeams.length, 'équipe test', 'équipes test')}
+                  </p>
+                )}
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
@@ -1238,6 +1261,11 @@ export default function AdminPage() {
                 <p className="text-2xl font-extrabold text-blue-400 mt-1 tabular-nums">
                   {scansCount}
                 </p>
+                {testScansCount > 0 && (
+                  <p className="text-[10px] text-indigo-300 font-medium mt-0.5 tabular-nums">
+                    +{plural(testScansCount, 'scan test', 'scans test')}
+                  </p>
+                )}
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
@@ -1245,11 +1273,16 @@ export default function AdminPage() {
                 </p>
                 <p
                   className={`text-2xl font-extrabold mt-1 tabular-nums ${
-                    gpsAlerts.length > 0 ? 'text-amber-400' : 'text-slate-400'
+                    gameGpsAlerts.length > 0 ? 'text-amber-400' : 'text-slate-400'
                   }`}
                 >
-                  {gpsAlerts.length}
+                  {gameGpsAlerts.length}
                 </p>
+                {testGpsAlerts.length > 0 && (
+                  <p className="text-[10px] text-indigo-300 font-medium mt-0.5 tabular-nums">
+                    +{plural(testGpsAlerts.length, 'alerte test', 'alertes test')}
+                  </p>
+                )}
               </div>
             </div>
 
@@ -1430,14 +1463,14 @@ export default function AdminPage() {
               </div>
             </section>
 
-            {/* Alertes GPS */}
-            {gpsAlerts.length > 0 && (
+            {/* Alertes GPS (équipes du jeu uniquement) */}
+            {gameGpsAlerts.length > 0 && (
               <section className="bg-amber-950/35 border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3">
                 <div className="flex items-start gap-2.5">
                   <AlertTriangleIcon size={18} className="text-amber-400 shrink-0 mt-0.5" />
                   <div>
                     <h2 className="text-base font-bold text-amber-200 tabular-nums">
-                      Alertes GPS à vérifier ({gpsAlerts.length})
+                      Alertes GPS à vérifier ({gameGpsAlerts.length})
                     </h2>
                     <p className="text-xs text-amber-200/75">
                       Scans validés sans bloquer le joueur mais signalés (distance, précision ou
@@ -1446,7 +1479,7 @@ export default function AdminPage() {
                   </div>
                 </div>
                 <div className="space-y-2">
-                  {gpsAlerts.map((alert) => (
+                  {gameGpsAlerts.map((alert) => (
                     <div
                       key={alert.id}
                       className="bg-slate-950/90 border border-amber-500/25 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs"
@@ -1472,11 +1505,11 @@ export default function AdminPage() {
               </section>
             )}
 
-            {/* Classement en direct */}
+            {/* Classement en direct (équipes du jeu uniquement) */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-base font-bold tabular-nums">
-                  Classement en direct ({teams.length})
+                  Classement en direct ({gameTeams.length})
                 </h2>
                 <button
                   type="button"
@@ -1486,13 +1519,13 @@ export default function AdminPage() {
                   Gérer les équipes
                 </button>
               </div>
-              {teams.length === 0 ? (
+              {gameTeams.length === 0 ? (
                 <p className="text-sm text-slate-400 text-center py-6">
-                  Aucune équipe inscrite pour le moment.
+                  Aucune équipe du jeu inscrite pour le moment.
                 </p>
               ) : (
                 <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/80 overflow-hidden">
-                  {teams.slice(0, 12).map((t, idx) => {
+                  {gameTeams.slice(0, 12).map((t, idx) => {
                     const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
                     const isDone = total > 0 && t.current_step >= total;
                     return (
@@ -1516,14 +1549,7 @@ export default function AdminPage() {
                             #{idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-white flex items-center gap-1.5 min-w-0">
-                              <span className="truncate">{t.name}</span>
-                              {t.is_test && (
-                                <span className="shrink-0 text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-500/20 border border-indigo-400/40 text-indigo-200">
-                                  Test
-                                </span>
-                              )}
-                            </p>
+                            <p className="text-sm font-bold text-white truncate">{t.name}</p>
                             <p className="text-[11px] text-slate-500 tabular-nums">
                               {t.last_scan_at
                                 ? `Dernier scan à ${formatTimeShortFR(t.last_scan_at)}`
@@ -1997,200 +2023,334 @@ export default function AdminPage() {
           </section>
         )}
 
-        {/* ONGLET 4 : ÉQUIPES & PARCOURS */}
+        {/* ONGLET 4 : ÉQUIPES DU JEU & ÉQUIPES DE TEST */}
         {activeTab === 'teams' && (
-          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold tabular-nums">Équipes ({teams.length})</h2>
-                <p className="text-xs text-slate-400">
-                  Ouvre une fiche équipe pour réinitialiser sa progression ou la supprimer.
-                </p>
+          <div className="space-y-5">
+            {/* Section 1 : Équipes du jeu */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold tabular-nums">
+                    Équipes du jeu ({gameTeams.length})
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Ouvre une fiche équipe pour réinitialiser sa progression ou la supprimer.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={
+                    generatingRoutes ||
+                    beacons.length === 0 ||
+                    gameTeams.length === 0 ||
+                    !canGenerateRoutes
+                  }
+                  onClick={() => void handleGenerateRoutes()}
+                  title={
+                    !canGenerateRoutes
+                      ? 'Désactivé pendant une partie en cours ou lorsque des scans existent déjà.'
+                      : undefined
+                  }
+                  className="min-h-[46px] px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center justify-center gap-2 shrink-0"
+                >
+                  <ShuffleIcon size={16} />
+                  {generatingRoutes
+                    ? 'Génération…'
+                    : 'Générer liste unique pour chaque équipe'}
+                </button>
               </div>
-              <button
-                type="button"
-                disabled={
-                  generatingRoutes ||
-                  beacons.length === 0 ||
-                  teams.length === 0 ||
-                  !canGenerateRoutes
-                }
-                onClick={() => void handleGenerateRoutes()}
-                title={
-                  !canGenerateRoutes
-                    ? 'Désactivé pendant une partie en cours ou lorsque des scans existent déjà.'
-                    : undefined
-                }
-                className="min-h-[46px] px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center justify-center gap-2 shrink-0"
-              >
-                <ShuffleIcon size={16} />
-                {generatingRoutes
-                  ? 'Génération…'
-                  : 'Générer liste unique pour chaque équipe'}
-              </button>
-            </div>
 
-            {!canGenerateRoutes && (
-              <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2.5 flex items-center gap-2 tabular-nums">
-                <LockIcon size={14} className="shrink-0 text-amber-400" />
-                <span>
-                  Régénération verrouillée (
-                  {gameState.status === 'running'
-                    ? 'partie en cours'
-                    : plural(scansCount, 'scan enregistré', 'scans enregistrés')}
-                  ). Utilise la Zone danger (Suivi Live) pour réinitialiser la partie.
-                </span>
-              </p>
-            )}
-
-            {startDistribution.length > 0 && (
-              <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 tabular-nums">
-                <span className="font-bold text-slate-200">Départs :</span>{' '}
-                {startDistribution.map((s) => `${s.name} (${s.count})`).join(', ')}
-              </div>
-            )}
-
-            <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800 overflow-hidden">
-              {teams.length === 0 ? (
-                <p className="p-6 text-sm text-slate-400 text-center">
-                  Aucune équipe inscrite pour le moment.
+              {!canGenerateRoutes && (
+                <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3.5 py-2.5 flex items-center gap-2 tabular-nums">
+                  <LockIcon size={14} className="shrink-0 text-amber-400" />
+                  <span>
+                    Régénération verrouillée (
+                    {gameState.status === 'running'
+                      ? 'partie en cours'
+                      : plural(scansCount, 'scan enregistré', 'scans enregistrés')}
+                    ). Utilise la Zone danger (Suivi Live) pour réinitialiser la partie.
+                  </span>
                 </p>
-              ) : (
-                teams.map((t, idx) => {
-                  const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
-                  const isDone = total > 0 && t.current_step >= total;
-                  const activeBeaconId =
-                    total > 0 && !isDone ? t.beacon_order[t.current_step] : null;
-                  const activeBeaconName = activeBeaconId
-                    ? beacons.find((b) => b.id === activeBeaconId)?.name
-                    : undefined;
-                  const teamAlerts = gpsAlerts.filter((a) => a.team_id === t.id);
+              )}
 
-                  return (
-                    <div
-                      key={t.id}
-                      className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md border bg-slate-900 text-slate-400 border-slate-700 tabular-nums shrink-0 mt-0.5">
-                          #{idx + 1}
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <Link
-                              href={`/admin/teams/${t.id}`}
-                              className="font-bold text-sm text-white hover:text-blue-400 inline-flex items-center gap-1 transition"
-                            >
-                              <span className="truncate">{t.name}</span>
-                              <ChevronRightIcon size={14} className="text-slate-500" />
-                            </Link>
-                            {t.is_test && (
-                              <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-400/40 text-indigo-200">
-                                Test (bypass lobby)
-                              </span>
+              {startDistribution.length > 0 && (
+                <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 tabular-nums">
+                  <span className="font-bold text-slate-200">Départs :</span>{' '}
+                  {startDistribution.map((s) => `${s.name} (${s.count})`).join(', ')}
+                </div>
+              )}
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800 overflow-hidden">
+                {gameTeams.length === 0 ? (
+                  <p className="p-6 text-sm text-slate-400 text-center">
+                    Aucune équipe du jeu inscrite pour le moment.
+                  </p>
+                ) : (
+                  gameTeams.map((t, idx) => {
+                    const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
+                    const isDone = total > 0 && t.current_step >= total;
+                    const activeBeaconId =
+                      total > 0 && !isDone ? t.beacon_order[t.current_step] : null;
+                    const activeBeaconName = activeBeaconId
+                      ? beacons.find((b) => b.id === activeBeaconId)?.name
+                      : undefined;
+                    const teamAlerts = gpsAlerts.filter((a) => a.team_id === t.id);
+
+                    return (
+                      <div
+                        key={t.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md border bg-slate-900 text-slate-400 border-slate-700 tabular-nums shrink-0 mt-0.5">
+                            #{idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Link
+                                href={`/admin/teams/${t.id}`}
+                                className="font-bold text-sm text-white hover:text-blue-400 inline-flex items-center gap-1 transition"
+                              >
+                                <span className="truncate">{t.name}</span>
+                                <ChevronRightIcon size={14} className="text-slate-500" />
+                              </Link>
+                              {teamAlerts.length > 0 && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 tabular-nums">
+                                  {plural(teamAlerts.length, 'alerte GPS', 'alertes GPS')}
+                                </span>
+                              )}
+                            </div>
+                            {activeBeaconName && (
+                              <p className="text-xs text-slate-400 mt-0.5">
+                                Cible :{' '}
+                                <span className="text-orange-300 font-medium">
+                                  {activeBeaconName}
+                                </span>
+                              </p>
                             )}
-                            {teamAlerts.length > 0 && (
-                              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 tabular-nums">
-                                {plural(teamAlerts.length, 'alerte GPS', 'alertes GPS')}
-                              </span>
-                            )}
-                          </div>
-                          {activeBeaconName && (
-                            <p className="text-xs text-slate-400 mt-0.5">
-                              Cible :{' '}
-                              <span className="text-orange-300 font-medium">
-                                {activeBeaconName}
-                              </span>
+                            <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                              {t.last_scan_at ? (
+                                <>
+                                  Dernier scan :{' '}
+                                  <span className="text-slate-300">
+                                    {t.last_beacon_name || 'Balise'}
+                                  </span>{' '}
+                                  à {formatTimeShortFR(t.last_scan_at)}
+                                  {t.last_beacon_validated_by_admin && (
+                                    <span className="ml-1 text-amber-400">(admin)</span>
+                                  )}
+                                </>
+                              ) : (
+                                'Aucun scan'
+                              )}
                             </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span
+                            className={`text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums ${
+                              total === 0
+                                ? 'bg-slate-900 border-slate-700 text-slate-400'
+                                : isDone
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                  : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                            }`}
+                          >
+                            {total === 0
+                              ? 'Sans parcours'
+                              : `${t.current_step} / ${total}`}
+                          </span>
+
+                          {total === 0 && (
+                            <button
+                              type="button"
+                              disabled={beacons.length === 0 || assigningTeamId === t.id}
+                              onClick={() => void handleAssignSingleTeamRoute(t)}
+                              className="min-h-[44px] px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                            >
+                              <ShuffleIcon size={14} />
+                              {assigningTeamId === t.id ? 'Génération…' : 'Attribuer parcours'}
+                            </button>
                           )}
-                          <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-                            {t.last_scan_at ? (
-                              <>
-                                Dernier scan :{' '}
-                                <span className="text-slate-300">
-                                  {t.last_beacon_name || 'Balise'}
-                                </span>{' '}
-                                à {formatTimeShortFR(t.last_scan_at)}
-                                {t.last_beacon_validated_by_admin && (
-                                  <span className="ml-1 text-amber-400">(admin)</span>
-                                )}
-                              </>
-                            ) : (
-                              'Aucun scan'
-                            )}
-                          </p>
+
+                          {total > 0 && t.current_step < total && (
+                            <button
+                              type="button"
+                              disabled={advancingTeamId === t.id}
+                              onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
+                              className="min-h-[44px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                            >
+                              <SkipForwardIcon size={14} />
+                              {advancingTeamId === t.id ? '…' : "Valider l'étape"}
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={togglingTeamTestId === t.id}
+                            onClick={() => void handleToggleTeamIsTest(t)}
+                            className="min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition disabled:opacity-50 bg-slate-900 border-slate-700 text-slate-300 hover:bg-indigo-600/20 hover:border-indigo-400/50 hover:text-indigo-200"
+                          >
+                            {togglingTeamTestId === t.id ? '…' : 'Passer en test'}
+                          </button>
+
+                          <Link
+                            href={`/admin/teams/${t.id}`}
+                            className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
+                          >
+                            Fiche <ChevronRightIcon size={14} />
+                          </Link>
                         </div>
                       </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
 
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <span
-                          className={`text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums ${
-                            total === 0
-                              ? 'bg-slate-900 border-slate-700 text-slate-400'
-                              : isDone
-                                ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                                : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
-                          }`}
-                        >
-                          {total === 0
-                            ? 'Sans parcours'
-                            : `${t.current_step} / ${total}`}
-                        </span>
+            {/* Section 2 : Équipes de test (hors classement & hors salle d'attente) */}
+            <section className="bg-slate-900 border border-indigo-500/35 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div>
+                <h2 className="text-lg font-bold text-indigo-100 tabular-nums">
+                  Équipes de test ({testTeams.length})
+                </h2>
+                <p className="text-xs text-indigo-200/75 mt-0.5">
+                  Hors classement, hors salle d&apos;attente et exclues des compteurs du live. Elles
+                  accèdent à la carte et aux scans même avant le top départ.
+                </p>
+              </div>
 
-                        {total === 0 && (
+              <div className="bg-slate-950 border border-indigo-500/25 rounded-xl divide-y divide-slate-800 overflow-hidden">
+                {testTeams.length === 0 ? (
+                  <p className="p-5 text-sm text-slate-400 text-center">
+                    Aucune équipe de test. Utilise « Passer en test » sur une équipe ci-dessus pour
+                    tester le parcours avant le départ.
+                  </p>
+                ) : (
+                  testTeams.map((t) => {
+                    const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
+                    const isDone = total > 0 && t.current_step >= total;
+                    const activeBeaconId =
+                      total > 0 && !isDone ? t.beacon_order[t.current_step] : null;
+                    const activeBeaconName = activeBeaconId
+                      ? beacons.find((b) => b.id === activeBeaconId)?.name
+                      : undefined;
+                    const teamAlerts = gpsAlerts.filter((a) => a.team_id === t.id);
+
+                    return (
+                      <div
+                        key={t.id}
+                        className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="flex items-start gap-3 min-w-0">
+                          <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md border bg-indigo-500/20 text-indigo-200 border-indigo-400/40 shrink-0 mt-0.5">
+                            Test
+                          </span>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <Link
+                                href={`/admin/teams/${t.id}`}
+                                className="font-bold text-sm text-white hover:text-indigo-300 inline-flex items-center gap-1 transition"
+                              >
+                                <span className="truncate">{t.name}</span>
+                                <ChevronRightIcon size={14} className="text-slate-500" />
+                              </Link>
+                              {teamAlerts.length > 0 && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 tabular-nums">
+                                  {plural(teamAlerts.length, 'alerte GPS', 'alertes GPS')}
+                                </span>
+                              )}
+                            </div>
+                            {activeBeaconName && (
+                              <p className="text-xs text-slate-400 mt-0.5">
+                                Cible :{' '}
+                                <span className="text-orange-300 font-medium">
+                                  {activeBeaconName}
+                                </span>
+                              </p>
+                            )}
+                            <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
+                              {t.last_scan_at ? (
+                                <>
+                                  Dernier scan :{' '}
+                                  <span className="text-slate-300">
+                                    {t.last_beacon_name || 'Balise'}
+                                  </span>{' '}
+                                  à {formatTimeShortFR(t.last_scan_at)}
+                                  {t.last_beacon_validated_by_admin && (
+                                    <span className="ml-1 text-amber-400">(admin)</span>
+                                  )}
+                                </>
+                              ) : (
+                                'Aucun scan'
+                              )}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <span
+                            className={`text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums ${
+                              total === 0
+                                ? 'bg-slate-900 border-slate-700 text-slate-400'
+                                : isDone
+                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                                  : 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200'
+                            }`}
+                          >
+                            {total === 0
+                              ? 'Sans parcours'
+                              : `${t.current_step} / ${total}`}
+                          </span>
+
+                          {total === 0 && (
+                            <button
+                              type="button"
+                              disabled={beacons.length === 0 || assigningTeamId === t.id}
+                              onClick={() => void handleAssignSingleTeamRoute(t)}
+                              className="min-h-[44px] px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                            >
+                              <ShuffleIcon size={14} />
+                              {assigningTeamId === t.id ? 'Génération…' : 'Attribuer parcours'}
+                            </button>
+                          )}
+
+                          {total > 0 && t.current_step < total && (
+                            <button
+                              type="button"
+                              disabled={advancingTeamId === t.id}
+                              onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
+                              className="min-h-[44px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                            >
+                              <SkipForwardIcon size={14} />
+                              {advancingTeamId === t.id ? '…' : "Valider l'étape"}
+                            </button>
+                          )}
+
                           <button
                             type="button"
-                            disabled={beacons.length === 0 || assigningTeamId === t.id}
-                            onClick={() => void handleAssignSingleTeamRoute(t)}
-                            className="min-h-[44px] px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                            disabled={togglingTeamTestId === t.id}
+                            onClick={() => void handleToggleTeamIsTest(t)}
+                            className="min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition disabled:opacity-50 bg-indigo-600/25 border-indigo-400/50 text-indigo-200 hover:bg-indigo-600/35"
                           >
-                            <ShuffleIcon size={14} />
-                            {assigningTeamId === t.id ? 'Génération…' : 'Attribuer parcours'}
+                            {togglingTeamTestId === t.id ? '…' : 'Remettre dans le jeu'}
                           </button>
-                        )}
 
-                        {total > 0 && t.current_step < total && (
-                          <button
-                            type="button"
-                            disabled={advancingTeamId === t.id}
-                            onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
-                            className="min-h-[44px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                          <Link
+                            href={`/admin/teams/${t.id}`}
+                            className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
                           >
-                            <SkipForwardIcon size={14} />
-                            {advancingTeamId === t.id ? '…' : "Valider l'étape"}
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          disabled={togglingTeamTestId === t.id}
-                          onClick={() => void handleToggleTeamIsTest(t)}
-                          className={`min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition disabled:opacity-50 ${
-                            t.is_test
-                              ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 hover:bg-indigo-600/35'
-                              : 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-                          }`}
-                        >
-                          {togglingTeamTestId === t.id
-                            ? '…'
-                            : t.is_test
-                              ? 'Retirer test'
-                              : 'Équipe test'}
-                        </button>
-
-                        <Link
-                          href={`/admin/teams/${t.id}`}
-                          className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
-                        >
-                          Fiche <ChevronRightIcon size={14} />
-                        </Link>
+                            Fiche <ChevronRightIcon size={14} />
+                          </Link>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </section>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+          </div>
         )}
       </main>
 

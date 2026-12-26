@@ -254,7 +254,7 @@ function ScanProcessor() {
           setMessage(
             "Le rallye n'a pas encore commencé. Tu vas être redirigé vers la salle d'attente."
           );
-          router.replace('/lobby');
+          window.location.replace('/lobby');
           return;
         }
       }
@@ -325,7 +325,7 @@ function ScanProcessor() {
         'Pas de réseau 4G. Le scan a été sauvegardé sur ton téléphone et sera validé automatiquement au retour de la connexion.'
       );
     }
-  }, [token, router]);
+  }, [token]);
 
   useEffect(() => {
     if (submittedTokenRef.current === token) return;

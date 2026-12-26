@@ -56,8 +56,19 @@ export async function GET(
       if (!result.found) {
         return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
       }
+      let isTest = Boolean(result.team?.is_test);
+      if (result.team?.is_test === undefined) {
+        const { data: flagRow } = await supabase
+          .from('teams')
+          .select('is_test')
+          .eq('id', teamId)
+          .maybeSingle();
+        if (flagRow && typeof (flagRow as { is_test?: boolean }).is_test === 'boolean') {
+          isTest = Boolean((flagRow as { is_test?: boolean }).is_test);
+        }
+      }
       return NextResponse.json({
-        team: result.team,
+        team: { ...result.team, is_test: isTest },
         stats: result.stats,
         route: result.route ?? [],
         scans: result.scans ?? [],
@@ -78,7 +89,7 @@ export async function GET(
     ] = await Promise.all([
       supabase
         .from('teams')
-        .select('id, name, current_step, beacon_order, created_at')
+        .select('id, name, current_step, beacon_order, is_test, created_at')
         .eq('id', teamId)
         .maybeSingle(),
       supabase.from('beacons').select('id, name, latitude, longitude'),
@@ -216,6 +227,7 @@ export async function GET(
         created_at: team.created_at,
         is_completed: isCompleted,
         active_beacon_name: activeBeaconName,
+        is_test: Boolean((team as { is_test?: boolean }).is_test),
       },
       stats: {
         started_at: startedAt,

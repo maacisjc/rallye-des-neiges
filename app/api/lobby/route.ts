@@ -66,9 +66,19 @@ export async function GET() {
       };
     }
 
-    // Lecture publique strictement limitée au nom des équipes (vue lobby_teams)
+    // Lecture publique strictement limitée au nom des équipes du jeu (hors équipes de test)
     let teamNames: string[] = [];
-    if (!lobbyTeamsRes.error && Array.isArray(lobbyTeamsRes.data)) {
+    const nonTestTeamsRes = await supabase
+      .from('teams')
+      .select('name')
+      .eq('is_test', false)
+      .order('name', { ascending: true });
+
+    if (!nonTestTeamsRes.error && Array.isArray(nonTestTeamsRes.data)) {
+      teamNames = nonTestTeamsRes.data
+        .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
+        .filter(Boolean);
+    } else if (!lobbyTeamsRes.error && Array.isArray(lobbyTeamsRes.data)) {
       teamNames = lobbyTeamsRes.data
         .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
         .filter(Boolean);

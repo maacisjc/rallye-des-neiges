@@ -106,6 +106,7 @@ export type AdminTeamDetailResponse = {
     created_at: string;
     is_completed: boolean;
     active_beacon_name: string | null;
+    is_test?: boolean;
   };
   stats: {
     started_at: string | null;
