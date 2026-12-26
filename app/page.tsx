@@ -97,6 +97,18 @@ function HomeContent() {
     setUserPos(pos);
   }, []);
 
+  const handleCloseQrScanner = useCallback(() => {
+    setShowQrScanner(false);
+  }, []);
+
+  const handleDetectedQrToken = useCallback(
+    (token: string) => {
+      setShowQrScanner(false);
+      router.push(`/scan?token=${encodeURIComponent(token)}`);
+    },
+    [router]
+  );
+
   const showTemporaryNotice = useCallback(
     (text: string, tone: 'success' | 'warning' = 'success') => {
       setSyncMsg({ text, tone });
@@ -474,24 +486,23 @@ function HomeContent() {
         <div className="max-w-lg w-full mx-auto space-y-4">
           <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
             {/* Bandeau Forfait */}
-            <div className="bg-blue-700 text-white px-6 py-5 flex items-center justify-between gap-4">
+            <div className="bg-white border-b-4 border-blue-700 px-6 py-5 flex items-center justify-between gap-4">
               <div className="min-w-0">
-                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-100">
+                <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-blue-700">
                   San Sicario
                 </p>
-                <h1 className="text-2xl font-extrabold tracking-tight leading-tight mt-1">
+                <h1 className="text-2xl font-extrabold tracking-tight leading-tight text-slate-900 mt-1">
                   Rallye des Neiges
                 </h1>
               </div>
-              <div className="w-12 h-12 rounded-2xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-                <Image
-                  src="/cse-logo.png"
-                  alt="Logo CSE"
-                  width={40}
-                  height={40}
-                  className="object-contain"
-                />
-              </div>
+              <Image
+                src="/cse-logo.png"
+                alt="Logo CSE Animations"
+                width={130}
+                height={70}
+                priority
+                className="h-12 sm:h-14 w-auto object-contain shrink-0"
+              />
             </div>
 
             <div className="p-5 sm:p-6">
@@ -708,15 +719,13 @@ function HomeContent() {
         <div className="max-w-lg mx-auto px-4 py-3 space-y-2.5">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-blue-700 text-white flex items-center justify-center shrink-0">
-                <Image
-                  src="/cse-logo.png"
-                  alt="Logo CSE"
-                  width={28}
-                  height={28}
-                  className="object-contain"
-                />
-              </div>
+              <Image
+                src="/cse-logo.png"
+                alt="Logo CSE Animations"
+                width={93}
+                height={50}
+                className="h-8 sm:h-9 w-auto object-contain shrink-0"
+              />
               <div className="min-w-0">
                 <h1 className="font-extrabold text-base leading-tight text-slate-900 truncate">
                   {team.name}
@@ -1075,11 +1084,8 @@ function HomeContent() {
 
       <QrScannerModal
         open={showQrScanner}
-        onClose={() => setShowQrScanner(false)}
-        onDetectedToken={(token) => {
-          setShowQrScanner(false);
-          router.push(`/scan?token=${encodeURIComponent(token)}`);
-        }}
+        onClose={handleCloseQrScanner}
+        onDetectedToken={handleDetectedQrToken}
       />
 
       {showHelpModal && <HelpModal onClose={() => setShowHelpModal(false)} />}

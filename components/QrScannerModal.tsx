@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import jsQR from 'jsqr';
-import { AlertTriangleIcon, QrCodeIcon, XIcon } from '@/components/Icons';
+import { AlertTriangleIcon, QrCodeIcon, RefreshIcon, XIcon } from '@/components/Icons';
 
 interface QrScannerModalProps {
   open: boolean;
@@ -38,7 +38,13 @@ export default function QrScannerModal({
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef<number | null>(null);
   const handledRef = useRef(false);
+  const onDetectedTokenRef = useRef(onDetectedToken);
 
+  useEffect(() => {
+    onDetectedTokenRef.current = onDetectedToken;
+  }, [onDetectedToken]);
+
+  const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [scanHint, setScanHint] = useState<string>(
     'Vise le QR Code de la balise dans le cadre'
@@ -57,11 +63,15 @@ export default function QrScannerModal({
       }
       streamRef.current = null;
     }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
+    const video = videoRef.current;
+    if (video) {
+      video.pause();
+      video.srcObject = null;
     }
   }, []);
 
+  // IMPORTANT : dépend uniquement de [open, stopCamera] pour éviter tout redémarrage/écran noir
+  // si le parent se re-rend (GPS watchPosition, polling réseau, toast, etc.)
   useEffect(() => {
     if (!open) {
       stopCamera();
@@ -73,10 +83,30 @@ export default function QrScannerModal({
 
     queueMicrotask(() => {
       if (cancelled) return;
+      setCameraReady(false);
       setCameraError(null);
       setManualError(null);
       setScanHint('Vise le QR Code de la balise dans le cadre');
     });
+
+    const acquireStream = async (): Promise<MediaStream> => {
+      try {
+        return await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+          audio: false,
+        });
+      } catch {
+        // Repli compatible anciens navigateurs / webcams bureau
+        return navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+      }
+    };
 
     const startScanner = async () => {
       if (
@@ -86,36 +116,88 @@ export default function QrScannerModal({
       ) {
         if (!cancelled) {
           setCameraError(
-            "Caméra indisponible dans ce navigateur. Utilise le champ ci-dessous pour coller le lien ou le code."
+            'Caméra indisponible dans ce navigateur. Utilise le champ ci-dessous pour coller le lien ou le code.'
           );
         }
         return;
       }
 
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        });
+        const stream = await acquireStream();
 
         if (cancelled) {
           for (const t of stream.getTracks()) t.stop();
           return;
         }
 
+        // Stabilise le focus et le zoom (évite les sauts de focale / zoom sur les capteurs mobiles)
+        const videoTrack = stream.getVideoTracks()[0];
+        if (videoTrack && typeof videoTrack.getCapabilities === 'function') {
+          try {
+            const caps = videoTrack.getCapabilities() as MediaTrackCapabilities & {
+              focusMode?: string[];
+              zoom?: { min?: number; max?: number };
+            };
+            const advanced: Array<Record<string, unknown>> = [];
+            if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
+              advanced.push({ focusMode: 'continuous' });
+            }
+            if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+              const targetZoom = Math.min(Math.max(1, caps.zoom.min), caps.zoom.max);
+              advanced.push({ zoom: targetZoom });
+            }
+            if (advanced.length > 0 && typeof videoTrack.applyConstraints === 'function') {
+              await videoTrack.applyConstraints({
+                advanced: advanced as MediaTrackConstraintSet[],
+              });
+            }
+          } catch {
+            // Contraintes avancées optionnelles : ignorer si non supportées
+          }
+        }
+
         streamRef.current = stream;
         const video = videoRef.current;
-        if (!video) return;
+        if (!video) {
+          for (const t of stream.getTracks()) t.stop();
+          streamRef.current = null;
+          return;
+        }
 
+        video.setAttribute('playsinline', 'true');
+        video.setAttribute('webkit-playsinline', 'true');
+        video.muted = true;
         video.srcObject = stream;
+
+        await new Promise<void>((resolve) => {
+          if (video.readyState >= video.HAVE_METADATA) {
+            resolve();
+            return;
+          }
+          const onLoaded = () => {
+            video.removeEventListener('loadedmetadata', onLoaded);
+            resolve();
+          };
+          video.addEventListener('loadedmetadata', onLoaded);
+          setTimeout(onLoaded, 1500);
+        });
+
+        if (cancelled) {
+          stopCamera();
+          return;
+        }
+
         await video.play().catch(() => undefined);
+        if (!cancelled) {
+          setCameraReady(true);
+        }
 
         let lastScanTs = 0;
 
         const scanFrame = (ts: number) => {
           if (cancelled || handledRef.current) return;
 
-          if (ts - lastScanTs >= 140) {
+          if (ts - lastScanTs >= 180) {
             lastScanTs = ts;
             const currentVideo = videoRef.current;
             const canvas = canvasRef.current;
@@ -127,7 +209,7 @@ export default function QrScannerModal({
               currentVideo.videoWidth > 0 &&
               currentVideo.videoHeight > 0
             ) {
-              const targetWidth = Math.min(currentVideo.videoWidth, 720);
+              const targetWidth = Math.min(currentVideo.videoWidth, 640);
               const scale = targetWidth / currentVideo.videoWidth;
               const targetHeight = Math.round(currentVideo.videoHeight * scale);
 
@@ -149,7 +231,7 @@ export default function QrScannerModal({
                   if (token) {
                     handledRef.current = true;
                     stopCamera();
-                    onDetectedToken(token);
+                    onDetectedTokenRef.current(token);
                     return;
                   }
                   setScanHint('QR Code détecté mais non reconnu pour ce rallye…');
@@ -167,7 +249,7 @@ export default function QrScannerModal({
         const name = err instanceof DOMException ? err.name : '';
         if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
           setCameraError(
-            "Accès à la caméra refusé. Autorise la caméra dans les réglages ou saisis le lien ci-dessous."
+            'Accès à la caméra refusé. Autorise la caméra dans les réglages ou saisis le lien ci-dessous.'
           );
         } else {
           setCameraError(
@@ -183,7 +265,7 @@ export default function QrScannerModal({
       cancelled = true;
       stopCamera();
     };
-  }, [open, onDetectedToken, stopCamera]);
+  }, [open, stopCamera]);
 
   if (!open) return null;
 
@@ -196,7 +278,7 @@ export default function QrScannerModal({
     }
     setManualError(null);
     stopCamera();
-    onDetectedToken(token);
+    onDetectedTokenRef.current(token);
   };
 
   return (
@@ -204,7 +286,7 @@ export default function QrScannerModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-modal-title"
-      className="fixed inset-0 z-[100] bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] bg-slate-950/85 flex items-center justify-center p-4"
     >
       <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-slate-900">
         <div className="flex items-center justify-between gap-2">
@@ -232,7 +314,8 @@ export default function QrScannerModal({
           </div>
         ) : (
           <div className="space-y-2">
-            <div className="relative w-full aspect-square max-h-[290px] bg-slate-950 rounded-2xl overflow-hidden border border-slate-200">
+            {/* Cadre stable 4:3 (sans box-shadow 9999px ni backdrop-blur qui font scintiller le GPU iOS) */}
+            <div className="relative w-full aspect-[4/3] max-h-[300px] bg-slate-950 rounded-2xl overflow-hidden border border-slate-200">
               <video
                 ref={videoRef}
                 playsInline
@@ -240,10 +323,26 @@ export default function QrScannerModal({
                 autoPlay
                 className="w-full h-full object-cover"
               />
+
+              {!cameraReady && (
+                <div className="absolute inset-0 bg-slate-950 flex items-center justify-center gap-2 text-xs font-semibold text-slate-200">
+                  <RefreshIcon size={16} className="animate-spin text-blue-400" />
+                  Ouverture de la caméra…
+                </div>
+              )}
+
+              {/* Viseur léger par 4 coins (aucune surcharge compositeur sur Safari iOS) */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-8 border-2 border-orange-500 rounded-2xl shadow-[0_0_0_9999px_rgba(2,6,23,0.4)]"
-              />
+                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+              >
+                <div className="relative w-44 h-44 sm:w-48 sm:h-48">
+                  <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-orange-500 rounded-tl-xl" />
+                  <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-orange-500 rounded-tr-xl" />
+                  <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-orange-500 rounded-bl-xl" />
+                  <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-orange-500 rounded-br-xl" />
+                </div>
+              </div>
             </div>
             <p className="text-xs font-medium text-center text-slate-600">{scanHint}</p>
             <canvas ref={canvasRef} className="hidden" />
@@ -267,7 +366,7 @@ export default function QrScannerModal({
                 setManualError(null);
               }}
               placeholder="https://.../scan?token=..."
-              className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-xs font-mono focus:bg-white focus:border-blue-700 outline-none"
+              className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-base sm:text-xs font-mono focus:bg-white focus:border-blue-700 outline-none"
             />
             <button
               type="submit"

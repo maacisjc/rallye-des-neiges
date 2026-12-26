@@ -1,9 +1,11 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import AdminQrModal from '@/components/AdminQrModal';
 import AdminQrPrintSheet from '@/components/AdminQrPrintSheet';
+import type { AdminMapMode } from '@/components/AdminBeaconsMap';
 import {
   ActivityIcon,
   AlertTriangleIcon,
@@ -22,6 +24,7 @@ import {
   LogOutIcon,
   MapPinIcon,
   MountainIcon,
+  MoveIcon,
   PlusIcon,
   PrinterIcon,
   QrCodeIcon,
@@ -47,6 +50,18 @@ import type {
   GameState,
   GameStatus,
 } from '@/lib/types';
+
+const AdminBeaconsMap = dynamic(() => import('@/components/AdminBeaconsMap'), {
+  ssr: false,
+  loading: () => (
+    <div
+      className="w-full h-[380px] sm:h-[460px] rounded-2xl border border-slate-700 bg-slate-950 animate-pulse flex items-center justify-center text-sm font-medium text-slate-400"
+      aria-label="Chargement de la carte des balises"
+    >
+      Chargement de la carte des balises…
+    </div>
+  ),
+});
 
 function toLocalDateTimeInput(iso: string | null): string {
   if (!iso) return '';
@@ -136,6 +151,12 @@ export default function AdminPage() {
   const [dirtyGpsIds, setDirtyGpsIds] = useState<Record<string, boolean>>({});
   const [calibrationInfo, setCalibrationInfo] = useState<Record<string, number>>({});
   const [expandedBeaconIds, setExpandedBeaconIds] = useState<Record<string, boolean>>({});
+  const [selectedBeaconId, setSelectedBeaconId] = useState<string | null>(null);
+  const [mapMode, setMapMode] = useState<AdminMapMode>({ type: 'view' });
+  const [mapFocusRequest, setMapFocusRequest] = useState<{ beaconId: string; seq: number } | null>(
+    null
+  );
+  const [savingBeaconId, setSavingBeaconId] = useState<string | null>(null);
   const [qrBeacon, setQrBeacon] = useState<AdminBeacon | null>(null);
   const [showPrintSheet, setShowPrintSheet] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -159,6 +180,9 @@ export default function AdminPage() {
   const dirtyClueIdsRef = useRef<Set<string>>(new Set());
   const initializedAccordionRef = useRef(false);
   const plannedStartDirtyRef = useRef(false);
+  const beaconsMapAnchorRef = useRef<HTMLDivElement | null>(null);
+  const newBeaconNameInputRef = useRef<HTMLInputElement | null>(null);
+  const mapFocusSeqRef = useRef(0);
 
   const notify = useCallback(
     (text: string, tone: 'success' | 'warning' | 'error' | 'info' = 'info') => {
@@ -513,6 +537,8 @@ export default function AdminPage() {
       setNewBeaconName('');
       setNewBeaconLat('');
       setNewBeaconLng('');
+      setMapMode({ type: 'view' });
+      setSelectedBeaconId(data.beacon.id);
       setExpandedBeaconIds((prev) => ({ ...prev, [data.beacon.id]: true }));
       notify(`Balise « ${data.beacon.name} » ajoutée.`, 'success');
       await fetchAdminData();
@@ -522,6 +548,61 @@ export default function AdminPage() {
       setCreatingBeacon(false);
     }
   };
+
+  const handleFocusBeaconOnMap = useCallback((beaconId: string) => {
+    setSelectedBeaconId(beaconId);
+    mapFocusSeqRef.current += 1;
+    setMapFocusRequest({ beaconId, seq: mapFocusSeqRef.current });
+    beaconsMapAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, []);
+
+  const handleStartMoveBeaconOnMap = useCallback((beaconId: string) => {
+    setSelectedBeaconId(beaconId);
+    setMapMode({ type: 'move', beaconId });
+    beaconsMapAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }, []);
+
+  const handlePickNewBeaconCoords = useCallback((lat: number, lng: number) => {
+    setNewBeaconLat(String(lat));
+    setNewBeaconLng(String(lng));
+    setTimeout(() => {
+      if (newBeaconNameInputRef.current && !newBeaconNameInputRef.current.value.trim()) {
+        newBeaconNameInputRef.current.focus();
+      }
+    }, 80);
+  }, []);
+
+  const handlePickMoveBeaconCoords = useCallback((beaconId: string, lat: number, lng: number) => {
+    dirtyGpsIdsRef.current.add(beaconId);
+    setDirtyGpsIds((prev) => ({ ...prev, [beaconId]: true }));
+    setGpsEdits((prev) => ({
+      ...prev,
+      [beaconId]: { lat: String(lat), lng: String(lng) },
+    }));
+  }, []);
+
+  const handleCancelBeaconEdit = useCallback(
+    (beaconId: string) => {
+      const original = beacons.find((b) => b.id === beaconId);
+      dirtyGpsIdsRef.current.delete(beaconId);
+      setDirtyGpsIds((prev) => ({ ...prev, [beaconId]: false }));
+      if (original) {
+        setGpsEdits((prev) => ({
+          ...prev,
+          [beaconId]: {
+            lat: original.latitude != null ? String(original.latitude) : '',
+            lng: original.longitude != null ? String(original.longitude) : '',
+          },
+        }));
+      }
+    },
+    [beacons]
+  );
+
+  const handleSelectBeaconFromMap = useCallback((beaconId: string) => {
+    setSelectedBeaconId(beaconId);
+    setExpandedBeaconIds((prev) => ({ ...prev, [beaconId]: true }));
+  }, []);
 
   const handleSaveBeaconGps = async (beaconId: string) => {
     const coords = gpsEdits[beaconId] || { lat: '', lng: '' };
@@ -536,6 +617,7 @@ export default function AdminPage() {
       return;
     }
 
+    setSavingBeaconId(beaconId);
     try {
       const res = await fetch('/api/admin', {
         method: 'PATCH',
@@ -555,6 +637,8 @@ export default function AdminPage() {
 
       dirtyGpsIdsRef.current.delete(beaconId);
       setDirtyGpsIds((prev) => ({ ...prev, [beaconId]: false }));
+      setMapMode((prev) => (prev.type === 'move' && prev.beaconId === beaconId ? { type: 'view' } : prev));
+      setSelectedBeaconId(beaconId);
       const zone = getBeaconZoneStatus(latitude, longitude);
       if (zone.hasCoords && !zone.inZone && zone.distanceMeters != null) {
         notify(
@@ -567,6 +651,8 @@ export default function AdminPage() {
       await fetchAdminData();
     } catch {
       notify('Erreur réseau lors de la mise à jour GPS.', 'error');
+    } finally {
+      setSavingBeaconId(null);
     }
   };
 
@@ -653,6 +739,10 @@ export default function AdminPage() {
       });
       if (res.ok) {
         dirtyGpsIdsRef.current.delete(beacon.id);
+        setSelectedBeaconId((prev) => (prev === beacon.id ? null : prev));
+        setMapMode((prev) =>
+          prev.type === 'move' && prev.beaconId === beacon.id ? { type: 'view' } : prev
+        );
         notify(`Balise « ${beacon.name} » supprimée.`, 'success');
         await fetchAdminData();
       } else {
@@ -1617,8 +1707,8 @@ export default function AdminPage() {
                   Balises &amp; QR ({beacons.length})
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Crée tes balises avec un nom ; les coordonnées GPS peuvent être calibrées sur
-                  place.
+                  Visualise toutes tes balises sur la carte, clique pour placer ou déplacer, et la
+                  vue s&apos;ajuste automatiquement.
                 </p>
                 {outOfZoneCount > 0 && (
                   <p className="text-xs text-orange-300 mt-1 tabular-nums">
@@ -1656,16 +1746,91 @@ export default function AdminPage() {
               </div>
             </div>
 
+            {/* Carte interactive des balises (héros de l'onglet) */}
+            <div ref={beaconsMapAnchorRef} className="scroll-mt-32">
+              <AdminBeaconsMap
+                beacons={beacons}
+                gpsEdits={gpsEdits}
+                dirtyGpsIds={dirtyGpsIds}
+                selectedBeaconId={selectedBeaconId}
+                focusRequest={mapFocusRequest}
+                mapMode={mapMode}
+                newBeaconDraft={{
+                  name: newBeaconName,
+                  lat:
+                    newBeaconLat.trim() !== '' && Number.isFinite(Number(newBeaconLat))
+                      ? Number(newBeaconLat)
+                      : null,
+                  lng:
+                    newBeaconLng.trim() !== '' && Number.isFinite(Number(newBeaconLng))
+                      ? Number(newBeaconLng)
+                      : null,
+                }}
+                savingBeaconId={savingBeaconId}
+                onMapModeChange={setMapMode}
+                onSelectBeacon={handleSelectBeaconFromMap}
+                onPickNewCoords={handlePickNewBeaconCoords}
+                onPickMoveCoords={handlePickMoveBeaconCoords}
+                onSaveBeaconGps={handleSaveBeaconGps}
+                onCancelBeaconEdit={handleCancelBeaconEdit}
+                onOpenQr={(b) => setQrBeacon(b)}
+              />
+            </div>
+
+            {/* Formulaire d'ajout de balise synchronisé avec la carte */}
             <form
               onSubmit={handleCreateBeacon}
-              className="bg-slate-950 border border-slate-800 rounded-xl p-4 space-y-3"
+              className={`bg-slate-950 border rounded-xl p-4 space-y-3 transition ${
+                mapMode.type === 'new' ? 'border-cyan-500/60' : 'border-slate-800'
+              }`}
             >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-bold text-white">Ajouter une balise</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const nextMode: AdminMapMode =
+                        mapMode.type === 'new' ? { type: 'view' } : { type: 'new' };
+                      setMapMode(nextMode);
+                      if (nextMode.type === 'new') {
+                        beaconsMapAnchorRef.current?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'nearest',
+                        });
+                      }
+                    }}
+                    className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border transition inline-flex items-center gap-1.5 ${
+                      mapMode.type === 'new'
+                        ? 'bg-cyan-600 text-white border-cyan-400'
+                        : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-cyan-500/35'
+                    }`}
+                  >
+                    <MapPinIcon size={13} />
+                    {mapMode.type === 'new' ? 'Placement actif sur la carte' : 'Choisir sur la carte'}
+                  </button>
+                  {(newBeaconLat || newBeaconLng) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewBeaconLat('');
+                        setNewBeaconLng('');
+                      }}
+                      className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white bg-slate-900 border border-slate-800"
+                    >
+                      Effacer coords
+                    </button>
+                  )}
+                </div>
+              </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[11px] uppercase text-slate-400 mb-1">
                     Nom / Numéro *
                   </label>
                   <input
+                    ref={newBeaconNameInputRef}
                     type="text"
                     required
                     value={newBeaconName}
@@ -1684,7 +1849,7 @@ export default function AdminPage() {
                     value={newBeaconLat}
                     onChange={(e) => setNewBeaconLat(e.target.value)}
                     placeholder="44.9580"
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
                   />
                 </div>
                 <div>
@@ -1697,7 +1862,7 @@ export default function AdminPage() {
                     value={newBeaconLng}
                     onChange={(e) => setNewBeaconLng(e.target.value)}
                     placeholder="6.8030"
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
                   />
                 </div>
               </div>
@@ -1717,10 +1882,12 @@ export default function AdminPage() {
                   Aucune balise créée pour le moment.
                 </p>
               ) : (
-                beacons.map((b) => {
+                beacons.map((b, idx) => {
                   const edit = gpsEdits[b.id] || { lat: '', lng: '' };
                   const zone = getBeaconZoneStatus(b.latitude, b.longitude);
                   const isExpanded = Boolean(expandedBeaconIds[b.id]);
+                  const isSelected = selectedBeaconId === b.id;
+                  const isMovingThis = mapMode.type === 'move' && mapMode.beaconId === b.id;
                   const isGpsDirty = Boolean(dirtyGpsIds[b.id]);
                   const lastAccuracy = calibrationInfo[b.id];
 
@@ -1728,17 +1895,24 @@ export default function AdminPage() {
                     <div
                       key={b.id}
                       className={`bg-slate-950 border rounded-xl overflow-hidden transition ${
-                        isGpsDirty
-                          ? 'border-amber-500/60'
-                          : zone.hasCoords && !zone.inZone
-                            ? 'border-orange-500/45'
-                            : 'border-slate-800'
+                        isMovingThis
+                          ? 'border-blue-400/80'
+                          : isGpsDirty
+                            ? 'border-amber-500/60'
+                            : isSelected
+                              ? 'border-blue-500/60'
+                              : zone.hasCoords && !zone.inZone
+                                ? 'border-orange-500/45'
+                                : 'border-slate-800'
                       }`}
                     >
                       <div className="p-3.5 flex flex-wrap items-center justify-between gap-2">
                         <button
                           type="button"
-                          onClick={() => toggleBeaconExpanded(b.id)}
+                          onClick={() => {
+                            setSelectedBeaconId(b.id);
+                            toggleBeaconExpanded(b.id);
+                          }}
                           className="min-h-[44px] flex flex-wrap items-center gap-2 text-left min-w-0 flex-1"
                           aria-expanded={isExpanded}
                         >
@@ -1748,6 +1922,19 @@ export default function AdminPage() {
                             ) : (
                               <ChevronRightIcon size={15} />
                             )}
+                          </span>
+                          <span
+                            className={`w-6 h-6 rounded-full text-[11px] font-extrabold inline-flex items-center justify-center shrink-0 tabular-nums ${
+                              isGpsDirty
+                                ? 'bg-amber-600 text-white'
+                                : !zone.hasCoords
+                                  ? 'bg-slate-800 text-slate-300 border border-slate-600'
+                                  : zone.inZone
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-orange-600 text-white'
+                            }`}
+                          >
+                            {idx + 1}
                           </span>
                           <span className="font-bold text-sm text-white truncate">{b.name}</span>
                           {isGpsDirty && (
@@ -1774,13 +1961,41 @@ export default function AdminPage() {
                           )}
                         </button>
 
-                        <button
-                          type="button"
-                          onClick={() => setQrBeacon(b)}
-                          className="min-h-[44px] px-3 bg-indigo-600 hover:bg-indigo-500 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 shrink-0"
-                        >
-                          <QrCodeIcon size={14} /> QR
-                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              zone.hasCoords
+                                ? handleFocusBeaconOnMap(b.id)
+                                : handleStartMoveBeaconOnMap(b.id)
+                            }
+                            title={
+                              zone.hasCoords
+                                ? 'Centrer cette balise sur la carte'
+                                : 'Placer cette balise sur la carte'
+                            }
+                            className={`min-h-[44px] px-2.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1 transition ${
+                              isMovingThis
+                                ? 'bg-blue-600 text-white border-blue-400'
+                                : zone.hasCoords
+                                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                  : 'bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border-amber-500/40'
+                            }`}
+                          >
+                            <MapPinIcon size={14} />
+                            <span className="hidden sm:inline">
+                              {zone.hasCoords ? 'Carte' : 'Placer'}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setQrBeacon(b)}
+                            className="min-h-[44px] px-3 bg-indigo-600 hover:bg-indigo-500 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                          >
+                            <QrCodeIcon size={14} /> QR
+                          </button>
+                        </div>
                       </div>
 
                       {isExpanded && (
@@ -1800,6 +2015,22 @@ export default function AdminPage() {
                                   <CopyIcon size={14} /> Copier URL NFC
                                 </>
                               )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleStartMoveBeaconOnMap(b.id)}
+                              className={`min-h-[44px] px-3 border rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition ${
+                                isMovingThis
+                                  ? 'bg-blue-600 text-white border-blue-400'
+                                  : 'bg-cyan-600/20 hover:bg-cyan-600/30 border-cyan-500/40 text-cyan-200'
+                              }`}
+                            >
+                              <MoveIcon size={14} />
+                              {isMovingThis
+                                ? 'Déplacement actif'
+                                : zone.hasCoords
+                                  ? 'Déplacer sur la carte'
+                                  : 'Placer sur la carte'}
                             </button>
                             <button
                               type="button"
@@ -1859,19 +2090,32 @@ export default function AdminPage() {
                             />
                             <button
                               type="button"
+                              disabled={savingBeaconId === b.id}
                               onClick={() => void handleSaveBeaconGps(b.id)}
-                              className={`min-h-[44px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition ${
+                              className={`min-h-[44px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-50 ${
                                 isGpsDirty
                                   ? 'bg-amber-600 hover:bg-amber-500 text-white'
                                   : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
                               }`}
                             >
-                              <SaveIcon size={14} /> Enregistrer GPS
+                              <SaveIcon size={14} />{' '}
+                              {savingBeaconId === b.id ? 'Enregistrement…' : 'Enregistrer GPS'}
                             </button>
                           </div>
 
                           {/* Suppression séparée visuellement (anti-missclick) */}
-                          <div className="pt-3 mt-2 border-t border-slate-800/80 flex justify-end">
+                          <div className="pt-3 mt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                            {isGpsDirty ? (
+                              <button
+                                type="button"
+                                onClick={() => handleCancelBeaconEdit(b.id)}
+                                className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
+                              >
+                                Annuler modification GPS
+                              </button>
+                            ) : (
+                              <span />
+                            )}
                             <button
                               type="button"
                               onClick={() => void handleDeleteBeacon(b)}
