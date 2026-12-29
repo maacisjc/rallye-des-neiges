@@ -333,9 +333,6 @@ export default function LobbyClient() {
                     {formatTimeShortFR(settings.planned_start_time)}
                   </span>
                 </p>
-                <p className="text-xs text-slate-500">
-                  Horaire indicatif : le rallye démarre uniquement sur validation de l&apos;organisation.
-                </p>
               </div>
             )}
 
@@ -392,8 +389,7 @@ export default function LobbyClient() {
                 <a href="tel:+32487489796" className="underline underline-offset-2 font-semibold">
                   0487 48 97 96
                 </a>
-                . L&apos;entraide entre équipes est tolérée — amusez-vous et restez prudents sur
-                les pistes !
+                . Amusez-vous et restez prudents sur les pistes !
               </p>
             </div>
           </div>
