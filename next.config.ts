@@ -4,9 +4,6 @@ const nextConfig: NextConfig = {
   /* config options here */
   output: 'standalone',
   allowedDevOrigins: ['**.run.app'],
-  experimental: {
-    agentFeedback: true,
-  },
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

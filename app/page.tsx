@@ -92,6 +92,7 @@ function HomeContent() {
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initializedCluesCollapseRef = useRef(false);
   const redirectingToLobbyRef = useRef(false);
+  const syncInFlightRef = useRef(false);
 
   const handlePositionChange = useCallback((pos: [number, number] | null) => {
     setUserPos(pos);
@@ -215,6 +216,10 @@ function HomeContent() {
   );
 
   const syncOfflineScans = useCallback(async () => {
+    if (syncInFlightRef.current) {
+      return;
+    }
+
     let raw: string | null = null;
     try {
       raw = localStorage.getItem('rallye_offline_scans');
@@ -257,62 +262,82 @@ function HomeContent() {
       return;
     }
 
+    const itemKey = (item: OfflineScanItem) =>
+      `${item.token}::${item.teamId ?? ''}::${item.client_id ?? ''}`;
+    const processedKeys = new Set(queue.map(itemKey));
+
+    syncInFlightRef.current = true;
     const remaining: OfflineScanItem[] = [];
     let syncedCount = 0;
     const rejectedMessages: string[] = [];
 
-    for (const item of queue) {
-      if (item.teamId && item.teamId !== activeTeamId) {
-        remaining.push(item);
-        continue;
-      }
+    try {
+      for (const item of queue) {
+        if (item.teamId && item.teamId !== activeTeamId) {
+          remaining.push(item);
+          continue;
+        }
 
-      try {
-        const res = await fetch('/api/scan', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token: item.token,
-            scannedAt: item.scannedAt,
-            client_id: item.client_id,
-            geo: item.geo,
-          }),
-          signal: AbortSignal.timeout(8000),
-        });
-        if (res.ok) {
-          syncedCount++;
-        } else if (DEFINITIVE_SCAN_ERROR_STATUSES.has(res.status)) {
-          const errData = (await res.json().catch(() => ({}))) as { error?: string };
-          if (errData.error) {
-            rejectedMessages.push(errData.error);
+        try {
+          const res = await fetch('/api/scan', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token: item.token,
+              scannedAt: item.scannedAt,
+              client_id: item.client_id,
+              geo: item.geo,
+            }),
+            signal: AbortSignal.timeout(8000),
+          });
+          if (res.ok) {
+            syncedCount++;
+          } else if (DEFINITIVE_SCAN_ERROR_STATUSES.has(res.status)) {
+            const errData = (await res.json().catch(() => ({}))) as { error?: string };
+            if (errData.error) {
+              rejectedMessages.push(errData.error);
+            }
+          } else {
+            // 401 / 429 / >= 500 : conserver en file hors-ligne pour retry ultérieur
+            remaining.push({ ...item, teamId: item.teamId ?? activeTeamId });
           }
-        } else {
-          // 401 / 429 / >= 500 : conserver en file hors-ligne pour retry ultérieur
+        } catch {
           remaining.push({ ...item, teamId: item.teamId ?? activeTeamId });
         }
-      } catch {
-        remaining.push({ ...item, teamId: item.teamId ?? activeTeamId });
       }
-    }
 
-    try {
-      localStorage.setItem('rallye_offline_scans', JSON.stringify(remaining));
-    } catch {
-      // Ignore
-    }
-    const pendingForTeam = remaining.filter(
-      (item) => !item.teamId || item.teamId === activeTeamId
-    ).length;
-    setPendingOfflineCount(pendingForTeam);
+      // Fusionner avec d'éventuels nouveaux scans ajoutés dans localStorage pendant la boucle
+      let mergedRemaining = remaining;
+      try {
+        const latestRaw = localStorage.getItem('rallye_offline_scans');
+        if (latestRaw) {
+          const latestQueue = JSON.parse(latestRaw) as OfflineScanItem[];
+          const newlyAdded = latestQueue.filter((item) => !processedKeys.has(itemKey(item)));
+          if (newlyAdded.length > 0) {
+            mergedRemaining = [...remaining, ...newlyAdded];
+          }
+        }
+        localStorage.setItem('rallye_offline_scans', JSON.stringify(mergedRemaining));
+      } catch {
+        // Ignore
+      }
 
-    if (syncedCount > 0) {
-      showTemporaryNotice(
-        `${plural(syncedCount, 'scan hors-ligne synchronisé', 'scans hors-ligne synchronisés')}.`,
-        'success'
-      );
-      await loadTeamState();
-    } else if (rejectedMessages.length > 0) {
-      showTemporaryNotice(`Scan hors-ligne refusé : ${rejectedMessages[0]}`, 'warning');
+      const pendingForTeam = mergedRemaining.filter(
+        (item) => !item.teamId || item.teamId === activeTeamId
+      ).length;
+      setPendingOfflineCount(pendingForTeam);
+
+      if (syncedCount > 0) {
+        showTemporaryNotice(
+          `${plural(syncedCount, 'scan hors-ligne synchronisé', 'scans hors-ligne synchronisés')}.`,
+          'success'
+        );
+        await loadTeamState();
+      } else if (rejectedMessages.length > 0) {
+        showTemporaryNotice(`Scan hors-ligne refusé : ${rejectedMessages[0]}`, 'warning');
+      }
+    } finally {
+      syncInFlightRef.current = false;
     }
   }, [loadTeamState, showTemporaryNotice]);
 

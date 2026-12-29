@@ -1,12 +1,9 @@
-const CACHE_NAME = 'rallye-neiges-v1';
+const CACHE_NAME = 'rallye-neiges-v2';
 const PRECACHE_URLS = [
   '/',
   '/scan',
   '/manifest.webmanifest',
   '/icon-player.png',
-  '/leaflet/marker-icon.png',
-  '/leaflet/marker-icon-2x.png',
-  '/leaflet/marker-shadow.png',
 ];
 
 self.addEventListener('install', (event) => {

@@ -46,6 +46,7 @@ export default function QrScannerModal({
 
   const [cameraReady, setCameraReady] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const [retryCount, setRetryCount] = useState(0);
   const [scanHint, setScanHint] = useState<string>(
     'Vise le QR Code de la balise dans le cadre'
   );
@@ -265,7 +266,7 @@ export default function QrScannerModal({
       cancelled = true;
       stopCamera();
     };
-  }, [open, stopCamera]);
+  }, [open, stopCamera, retryCount]);
 
   if (!open) return null;
 
@@ -308,9 +309,19 @@ export default function QrScannerModal({
         </div>
 
         {cameraError ? (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-sm font-medium text-amber-900 flex items-start gap-2.5">
-            <AlertTriangleIcon size={18} className="shrink-0 mt-0.5 text-amber-600" />
-            <span>{cameraError}</span>
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3 text-sm font-medium text-amber-900">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangleIcon size={18} className="shrink-0 mt-0.5 text-amber-600" />
+              <span>{cameraError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setRetryCount((c) => c + 1)}
+              className="w-full min-h-[44px] px-4 bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2"
+            >
+              <RefreshIcon size={15} />
+              Réessayer la caméra
+            </button>
           </div>
         ) : (
           <div className="space-y-2">

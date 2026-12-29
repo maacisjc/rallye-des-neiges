@@ -169,7 +169,10 @@ export async function GET(req: Request) {
         validatedBeacons: result.validatedBeacons ?? [],
         unlockedClues: result.unlockedClues ?? [],
         isCompleted: Boolean(result.isCompleted),
-        gameStatus: isTest && !gameSettings.is_started ? 'running' : gameStatus,
+        gameStatus:
+          isTest && !gameSettings.is_started && gameStatus !== 'finished'
+            ? 'running'
+            : gameStatus,
         gameSettings,
       });
     }

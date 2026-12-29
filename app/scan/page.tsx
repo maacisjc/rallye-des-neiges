@@ -231,7 +231,7 @@ function ScanProcessor() {
     try {
       const authRes = await fetch('/api/team/state', {
         cache: 'no-store',
-        signal: AbortSignal.timeout(5000),
+        signal: AbortSignal.timeout(2500),
       });
       if (authRes.status === 401 || authRes.status === 404) {
         setStatus('auth_required');
