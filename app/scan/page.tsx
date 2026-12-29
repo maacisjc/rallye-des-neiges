@@ -97,7 +97,7 @@ function captureScanGeo(): Promise<ScanGeoPayload> {
         accuracy: null,
         status: 'timeout',
       });
-    }, 5000);
+    }, 3000);
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
@@ -130,7 +130,7 @@ function captureScanGeo(): Promise<ScanGeoPayload> {
           status,
         });
       },
-      { enableHighAccuracy: true, timeout: 5000, maximumAge: 15000 }
+      { enableHighAccuracy: true, timeout: 3000, maximumAge: 15000 }
     );
   });
 }
@@ -226,8 +226,9 @@ function ScanProcessor() {
 
     setStatus('validating');
     setMessage('Vérification de la session…');
+    const geoPromise = captureScanGeo();
 
-    // Vérifier la session équipe AVANT de demander la permission GPS (évite la popup iOS avant login)
+    // Vérifier la session pendant que la géolocalisation s'acquiert.
     try {
       const authRes = await fetch('/api/team/state', {
         cache: 'no-store',
@@ -263,7 +264,7 @@ function ScanProcessor() {
     }
 
     setMessage('Acquisition GPS et validation de la balise…');
-    const geo = await captureScanGeo();
+    const geo = await geoPromise;
 
     try {
       const res = await fetch('/api/scan', {

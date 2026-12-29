@@ -41,6 +41,7 @@ export default function AdminTeamDetailClient({
   } | null>(null);
 
   const [advancing, setAdvancing] = useState(false);
+  const [reverting, setReverting] = useState(false);
   const [resetting, setResetting] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [updatingPassword, setUpdatingPassword] = useState(false);
@@ -155,6 +156,51 @@ export default function AdminTeamDetailClient({
       });
     } finally {
       setAdvancing(false);
+    }
+  };
+
+  const handleRevertLastStep = async () => {
+    if (!detail || detail.team.current_step === 0) return;
+    const revertedStep = detail.team.current_step;
+    if (
+      !window.confirm(
+        `Annuler la dernière étape (${revertedStep}/${detail.team.total_steps}) de l'équipe « ${detail.team.name} » ?`
+      )
+    ) {
+      return;
+    }
+
+    setReverting(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'revert_last_step',
+          teamId: detail.team.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMsg({
+          text: data.error || "Annulation de la dernière étape impossible.",
+          tone: 'error',
+        });
+        return;
+      }
+      setStatusMsg({
+        text: `Étape ${data.revertedStep ?? revertedStep} annulée (${plural(Number(data.deletedScans ?? 0), 'scan supprimé', 'scans supprimés')}).`,
+        tone: 'success',
+      });
+      await loadDetail({ silent: true });
+    } catch {
+      setStatusMsg({
+        text: "Erreur réseau lors de l'annulation de la dernière étape.",
+        tone: 'error',
+      });
+    } finally {
+      setReverting(false);
     }
   };
 
@@ -523,19 +569,28 @@ export default function AdminTeamDetailClient({
                 </div>
               )}
 
-              {detail.team.total_steps > 0 && !detail.team.is_completed && (
-                <div className="pt-1">
+              <div className="pt-1 flex flex-wrap gap-2">
+                {detail.team.total_steps > 0 && !detail.team.is_completed && (
                   <button
                     type="button"
-                    disabled={advancing}
+                    disabled={advancing || reverting}
                     onClick={() => void handleForceAdvance()}
                     className="min-h-[46px] px-4 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
                   >
                     <SkipForwardIcon size={16} />
                     {advancing ? 'Validation…' : "Valider l'étape suivante"}
                   </button>
-                </div>
-              )}
+                )}
+                <button
+                  type="button"
+                  disabled={advancing || reverting || detail.team.current_step === 0}
+                  onClick={() => void handleRevertLastStep()}
+                  className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
+                >
+                  <RotateCcwIcon size={16} />
+                  {reverting ? 'Annulation…' : 'Annuler la dernière étape'}
+                </button>
+              </div>
             </section>
 
             {/* ORDRE COMPLET DU PARCOURS */}

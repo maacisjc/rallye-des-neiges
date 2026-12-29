@@ -407,6 +407,56 @@ export async function POST(req: Request) {
 
     const supabase = getServiceSupabase();
 
+    if (body.action === 'revert_last_step') {
+      if (!hasValidAdminSessionCookie(req)) {
+        return NextResponse.json({ error: 'Cookie de session admin requis.' }, { status: 401 });
+      }
+      const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+      if (!teamId || !UUID_REGEX.test(teamId)) {
+        return NextResponse.json({ error: "ID d'équipe invalide." }, { status: 400 });
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('revert_last_step', {
+        p_team_id: teamId,
+      });
+
+      if (rpcErr || !rpcData) {
+        console.error('revert_last_step RPC error:', rpcErr);
+        return NextResponse.json(
+          { error: "Erreur serveur lors de l'annulation de la dernière étape." },
+          { status: 500 }
+        );
+      }
+
+      const result = rpcData as {
+        status?: number;
+        error?: string;
+        teamId?: string;
+        teamName?: string;
+        revertedStep?: number;
+        currentStep?: number;
+        deletedScans?: number;
+      };
+      if (result.status !== 200) {
+        const status = result.status && result.status >= 400 && result.status < 600
+          ? result.status
+          : 500;
+        return NextResponse.json(
+          { error: result.error || "Annulation de la dernière étape refusée." },
+          { status }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        teamId: result.teamId,
+        teamName: result.teamName,
+        revertedStep: result.revertedStep,
+        currentStep: result.currentStep,
+        deletedScans: result.deletedScans,
+      });
+    }
+
     if (body.action === 'create_beacon') {
       const name = typeof body.name === 'string' ? body.name.trim() : '';
       if (!name) {

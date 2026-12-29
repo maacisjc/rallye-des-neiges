@@ -1409,7 +1409,11 @@ export default function AdminPage() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {gameSettings.is_started ? (
+                {gameState.status === 'finished' ? (
+                  <div className="min-h-[48px] px-4 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold flex items-center justify-center">
+                    Partie terminée
+                  </div>
+                ) : gameSettings.is_started ? (
                   <button
                     type="button"
                     disabled={savingSettings}
@@ -1615,7 +1619,7 @@ export default function AdminPage() {
                 </p>
               ) : (
                 <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/80 overflow-hidden">
-                  {gameTeams.slice(0, 12).map((t, idx) => {
+                  {gameTeams.map((t, idx) => {
                     const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
                     const isDone = total > 0 && t.current_step >= total;
                     return (
