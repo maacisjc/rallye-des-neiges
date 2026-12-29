@@ -521,7 +521,7 @@ function HomeContent() {
                 </h1>
               </div>
               <Image
-                src="/cse-logo.png"
+                src="/cse-logo.webp"
                 alt="Logo CSE Animations"
                 width={130}
                 height={70}
@@ -745,7 +745,7 @@ function HomeContent() {
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Image
-                src="/cse-logo.png"
+                src="/cse-logo.webp"
                 alt="Logo CSE Animations"
                 width={93}
                 height={50}

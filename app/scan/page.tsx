@@ -201,7 +201,7 @@ function ScanProcessor() {
   const clientIdByTokenRef = useRef<Map<string, string>>(new Map());
 
   const [status, setStatus] = useState<
-    'validating' | 'auth_required' | 'success' | 'error' | 'offline'
+    'validating' | 'auth_required' | 'success' | 'already_validated' | 'error' | 'offline'
   >('validating');
   const [errorKind, setErrorKind] = useState<'generic' | 'waiting' | 'finished'>('generic');
   const [message, setMessage] = useState('Vérification de la balise en cours…');
@@ -290,6 +290,17 @@ function ScanProcessor() {
           clientIdByTokenRef.current.delete(token);
           const errMsg =
             (typeof data.error === 'string' && data.error) || 'Validation refusée.';
+          if (res.status === 409) {
+            const isCompletedMsg = errMsg.toLowerCase().includes('terminé');
+            setErrorKind('generic');
+            setStatus('already_validated');
+            setMessage(
+              isCompletedMsg
+                ? 'Parcours déjà terminé par ton équipe !'
+                : 'Balise déjà validée par ton équipe !'
+            );
+            return;
+          }
           if (res.status === 423) {
             setErrorKind(errMsg.includes('terminé') ? 'finished' : 'waiting');
           } else {
@@ -346,6 +357,15 @@ function ScanProcessor() {
     return () => window.removeEventListener('online', onOnline);
   }, [status, submitScan]);
 
+  // Redirection automatique vers le jeu après validation (200) ou doublon d'équipe (409)
+  useEffect(() => {
+    if (status !== 'success' && status !== 'already_validated') return;
+    const timer = setTimeout(() => {
+      router.push('/');
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [status, router]);
+
   const handleGoToLogin = () => {
     const returnUrl = `/scan?token=${encodeURIComponent(token)}`;
     router.push(`/?redirect=${encodeURIComponent(returnUrl)}`);
@@ -388,6 +408,11 @@ function ScanProcessor() {
               <CheckIcon size={32} strokeWidth={3} />
             </div>
           )}
+          {status === 'already_validated' && (
+            <div className="w-16 h-16 rounded-full bg-blue-50 border border-blue-200 text-blue-700 shadow-sm flex items-center justify-center">
+              <CheckIcon size={32} strokeWidth={2.5} />
+            </div>
+          )}
           {status === 'offline' && (
             <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center">
               <WifiOffIcon size={28} />
@@ -419,6 +444,7 @@ function ScanProcessor() {
             {status === 'validating' && 'Validation en cours'}
             {status === 'auth_required' && 'Connexion requise'}
             {status === 'success' && 'Balise validée'}
+            {status === 'already_validated' && 'Balise déjà validée'}
             {status === 'offline' && 'Scan enregistré hors-ligne'}
             {status === 'error' &&
               (errorKind === 'waiting'
@@ -502,6 +528,13 @@ function ScanProcessor() {
             </button>
           )}
 
+          {(status === 'success' || status === 'already_validated') && (
+            <p className="text-xs font-semibold text-slate-500 flex items-center justify-center gap-1.5">
+              <RefreshIcon size={12} className="animate-spin text-blue-600" />
+              Redirection vers le jeu…
+            </p>
+          )}
+
           {status === 'auth_required' ? (
             <button
               type="button"
@@ -517,7 +550,7 @@ function ScanProcessor() {
               className="w-full min-h-[52px] px-4 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-base shadow-sm transition active:scale-[0.99] flex items-center justify-center gap-2"
             >
               <MapPinIcon size={18} />
-              Retour à la carte
+              Retour au jeu
             </button>
           )}
         </div>
