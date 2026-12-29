@@ -357,16 +357,6 @@ function ScanProcessor() {
     return () => window.removeEventListener('online', onOnline);
   }, [status, submitScan]);
 
-  // Redirection automatique vers le jeu après validation (200) ou doublon d'équipe (409)
-  // Navigation complète (window.location.replace) pour éviter tout payload RSC périmé sur iOS Safari
-  useEffect(() => {
-    if (status !== 'success' && status !== 'already_validated') return;
-    const timer = setTimeout(() => {
-      window.location.replace('/');
-    }, 2000);
-    return () => clearTimeout(timer);
-  }, [status]);
-
   const handleGoToLogin = () => {
     const returnUrl = `/scan?token=${encodeURIComponent(token)}`;
     router.push(`/?redirect=${encodeURIComponent(returnUrl)}`);
@@ -527,13 +517,6 @@ function ScanProcessor() {
               <RefreshIcon size={16} />
               Réessayer maintenant
             </button>
-          )}
-
-          {(status === 'success' || status === 'already_validated') && (
-            <p className="text-xs font-semibold text-slate-500 flex items-center justify-center gap-1.5">
-              <RefreshIcon size={12} className="animate-spin text-blue-600" />
-              Redirection vers le jeu…
-            </p>
           )}
 
           {status === 'auth_required' ? (
