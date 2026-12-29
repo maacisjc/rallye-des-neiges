@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rallye-neiges-v2';
+const CACHE_NAME = 'rallye-neiges-v3';
 const PRECACHE_URLS = [
   '/',
   '/scan',
@@ -38,8 +38,13 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Ne jamais mettre en cache les routes API ni le HMR
-  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/_next/webpack-hmr')) {
+  // Ne jamais mettre en cache les routes API, le HMR ni les payloads RSC
+  if (
+    url.pathname.startsWith('/api/') ||
+    url.pathname.startsWith('/_next/webpack-hmr') ||
+    url.searchParams.has('_rsc') ||
+    request.headers.get('RSC') === '1'
+  ) {
     return;
   }
 
