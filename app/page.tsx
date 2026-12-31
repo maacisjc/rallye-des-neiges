@@ -59,7 +59,40 @@ type OfflineScanItem = {
 type PlayerTab = 'course' | 'clues';
 
 const ACTIVE_TEAM_STORAGE_KEY = 'rallye_active_team_id';
+const CACHED_TEAM_STATE_KEY = 'rallye_cached_team_state';
 const DEFINITIVE_SCAN_ERROR_STATUSES = new Set([400, 403, 404, 409, 423]);
+
+function readCachedTeamState(): TeamStateResponse | null {
+  try {
+    const activeTeamId = localStorage.getItem(ACTIVE_TEAM_STORAGE_KEY);
+    if (!activeTeamId) return null;
+    const raw = localStorage.getItem(CACHED_TEAM_STATE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as TeamStateResponse | null;
+    if (!parsed || !parsed.team || parsed.team.id !== activeTeamId) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedTeamState(data: TeamStateResponse): void {
+  try {
+    localStorage.setItem(CACHED_TEAM_STATE_KEY, JSON.stringify(data));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function clearCachedTeamState(): void {
+  try {
+    localStorage.removeItem(CACHED_TEAM_STATE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
 
 function HomeContent() {
   const searchParams = useSearchParams();
@@ -78,6 +111,7 @@ function HomeContent() {
   const [publicSettings, setPublicSettings] = useState<Partial<GameSettings> | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [teamState, setTeamState] = useState<TeamStateResponse | null>(null);
+  const [isOfflineCached, setIsOfflineCached] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncMsg, setSyncMsg] = useState<{ text: string; tone: 'success' | 'warning' } | null>(
@@ -136,8 +170,10 @@ function HomeContent() {
           if (res.status === 401 || res.status === 404) {
             redirectingToLobbyRef.current = false;
             setRedirectingToLobby(false);
+            setIsOfflineCached(false);
             lastStateJsonRef.current = null;
             lastTeamStepRef.current = null;
+            clearCachedTeamState();
             try {
               localStorage.removeItem(ACTIVE_TEAM_STORAGE_KEY);
             } catch {
@@ -149,6 +185,7 @@ function HomeContent() {
         }
 
         const data = (await res.json()) as TeamStateResponse;
+        setIsOfflineCached(false);
         setLastSyncedAt(new Date().toISOString());
         try {
           localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, data.team.id);
@@ -161,6 +198,7 @@ function HomeContent() {
           !data.team.is_test &&
           data.gameStatus !== 'finished';
         if (mustWaitInLobby) {
+          clearCachedTeamState();
           if (!redirectingToLobbyRef.current) {
             redirectingToLobbyRef.current = true;
             lastStateJsonRef.current = null;
@@ -170,6 +208,8 @@ function HomeContent() {
           }
           return;
         }
+
+        writeCachedTeamState(data);
 
         if (redirectingToLobbyRef.current) {
           redirectingToLobbyRef.current = false;
@@ -203,7 +243,22 @@ function HomeContent() {
         lastTeamStepRef.current = { id: data.team.id, step: data.team.current_step };
         setTeamState(data);
       } catch {
-        // Ignore transient network errors during background polling
+        // Hors-ligne / zone blanche : restaurer le dernier état mis en cache plutôt que renvoyer au login
+        if (!lastStateJsonRef.current) {
+          const cached = readCachedTeamState();
+          if (cached) {
+            if (!initializedCluesCollapseRef.current && cached.unlockedClues.length > 0) {
+              setCluesExpandedAll(cached.unlockedClues.length <= 3);
+              initializedCluesCollapseRef.current = true;
+            }
+            lastStateJsonRef.current = JSON.stringify(cached);
+            lastTeamStepRef.current = { id: cached.team.id, step: cached.team.current_step };
+            setTeamState(cached);
+            setIsOfflineCached(true);
+          }
+        } else {
+          setIsOfflineCached(true);
+        }
       } finally {
         if (!redirectingToLobbyRef.current) {
           setLoading(false);
@@ -499,6 +554,8 @@ function HomeContent() {
     lastStateJsonRef.current = null;
     lastTeamStepRef.current = null;
     initializedCluesCollapseRef.current = false;
+    setIsOfflineCached(false);
+    clearCachedTeamState();
     try {
       localStorage.removeItem(ACTIVE_TEAM_STORAGE_KEY);
     } catch {
@@ -1042,6 +1099,29 @@ function HomeContent() {
             >
               <XIcon size={16} />
             </button>
+          </div>
+        )}
+
+        {isOfflineCached && pendingOfflineCount === 0 && (
+          <div
+            role="status"
+            className="bg-white border-2 border-[#0E0E0E] rounded-sm overflow-hidden shadow-[3px_3px_0px_#0E0E0E]"
+          >
+            <div className="h-1.5 mirus-hazard" aria-hidden="true" />
+            <div className="p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold text-[#0E0E0E] min-w-0">
+                <WifiOffIcon size={18} className="shrink-0 text-[#FF3B00]" />
+                <span>Mode hors-ligne — carte et indices en cache local.</span>
+              </div>
+              <button
+                type="button"
+                disabled={refreshing}
+                onClick={() => void loadTeamState({ showSpinner: true, notifyOnAdvance: true })}
+                className="min-h-[44px] px-3.5 bg-[#0E0E0E] hover:bg-[#FF3B00] disabled:opacity-60 text-white rounded-sm text-xs font-black uppercase tracking-wider shrink-0 transition"
+              >
+                Réessayer
+              </button>
+            </div>
           </div>
         )}
 

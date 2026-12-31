@@ -205,6 +205,7 @@ export default function AdminPage() {
   const [generatingRoutes, setGeneratingRoutes] = useState(false);
   const [assigningTeamId, setAssigningTeamId] = useState<string | null>(null);
   const [advancingTeamId, setAdvancingTeamId] = useState<string | null>(null);
+  const [validatingArrivalTeamId, setValidatingArrivalTeamId] = useState<string | null>(null);
   const [skippingTeamId, setSkippingTeamId] = useState<string | null>(null);
   const [updatingGameStatus, setUpdatingGameStatus] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
@@ -1212,6 +1213,43 @@ export default function AdminPage() {
       notify('Erreur réseau lors de la validation manuelle.', 'error');
     } finally {
       setAdvancingTeamId(null);
+    }
+  };
+
+  const handleForceValidateArrival = async (team: AdminTeam) => {
+    if (
+      !window.confirm(
+        `Valider manuellement l'Arrivée (Fût) pour « ${team.name} » ?\n\nCela arrête immédiatement leur chrono sans pénalité (cas batterie morte / balise abîmée).`
+      )
+    ) {
+      return;
+    }
+
+    setValidatingArrivalTeamId(team.id);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'force_validate_arrival',
+          teamId: team.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || "Impossible de valider manuellement l'Arrivée.", 'error');
+        return;
+      }
+      notify(
+        `Arrivée (${data.beaconName || 'Fût'}) validée manuellement pour « ${team.name} ».`,
+        'success'
+      );
+      await fetchAdminData();
+    } catch {
+      notify("Erreur réseau lors de la validation d'Arrivée.", 'error');
+    } finally {
+      setValidatingArrivalTeamId(null);
     }
   };
 
@@ -3408,7 +3446,11 @@ export default function AdminPage() {
                             <>
                               <button
                                 type="button"
-                                disabled={advancingTeamId === t.id || skippingTeamId === t.id}
+                                disabled={
+                                  advancingTeamId === t.id ||
+                                  skippingTeamId === t.id ||
+                                  validatingArrivalTeamId === t.id
+                                }
                                 onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
                                 className="min-h-[44px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
                               >
@@ -3418,7 +3460,11 @@ export default function AdminPage() {
                               {remaining >= 2 && (
                                 <button
                                   type="button"
-                                  disabled={advancingTeamId === t.id || skippingTeamId === t.id}
+                                  disabled={
+                                    advancingTeamId === t.id ||
+                                    skippingTeamId === t.id ||
+                                    validatingArrivalTeamId === t.id
+                                  }
                                   onClick={() => void handleSkipBeacon(t, activeBeaconName)}
                                   title="Remontée fermée : déplacer la balise actuelle en fin de parcours sans débloquer l'indice"
                                   className="min-h-[44px] px-3 bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
@@ -3428,6 +3474,23 @@ export default function AdminPage() {
                                 </button>
                               )}
                             </>
+                          )}
+
+                          {total > 0 && !arrived && (
+                            <button
+                              type="button"
+                              disabled={
+                                advancingTeamId === t.id ||
+                                skippingTeamId === t.id ||
+                                validatingArrivalTeamId === t.id
+                              }
+                              onClick={() => void handleForceValidateArrival(t)}
+                              title="Valider manuellement l'Arrivée (Fût) sans pénalité (batterie morte / balise abîmée)"
+                              className="min-h-[44px] px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                            >
+                              <TrophyIcon size={14} />
+                              {validatingArrivalTeamId === t.id ? '…' : 'Valider Arrivée'}
+                            </button>
                           )}
 
                           <button
@@ -3560,15 +3623,27 @@ export default function AdminPage() {
                             </button>
                           )}
 
-                          {total > 0 && t.current_step < total && (
+                          {total > 0 && !t.finished_at && t.current_step < total && (
                             <button
                               type="button"
-                              disabled={advancingTeamId === t.id}
+                              disabled={advancingTeamId === t.id || validatingArrivalTeamId === t.id}
                               onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
                               className="min-h-[44px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
                             >
                               <SkipForwardIcon size={14} />
                               {advancingTeamId === t.id ? '…' : "Valider l'étape"}
+                            </button>
+                          )}
+
+                          {total > 0 && !t.finished_at && (
+                            <button
+                              type="button"
+                              disabled={advancingTeamId === t.id || validatingArrivalTeamId === t.id}
+                              onClick={() => void handleForceValidateArrival(t)}
+                              className="min-h-[44px] px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                            >
+                              <TrophyIcon size={14} />
+                              {validatingArrivalTeamId === t.id ? '…' : 'Valider Arrivée'}
                             </button>
                           )}
 

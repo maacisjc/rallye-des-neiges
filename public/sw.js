@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rallye-neiges-v4';
+const CACHE_NAME = 'rallye-neiges-v5';
 const PRECACHE_URLS = [
   '/',
   '/lobby',

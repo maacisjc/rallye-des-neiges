@@ -170,7 +170,7 @@ function saveOfflineScan(
   }
 }
 
-function getStoredOfflineClientId(token: string, teamId: string | null): string | null {
+function getStoredOfflineScan(token: string, teamId: string | null): OfflineScanItem | null {
   try {
     const raw = localStorage.getItem('rallye_offline_scans');
     if (!raw) return null;
@@ -178,7 +178,7 @@ function getStoredOfflineClientId(token: string, teamId: string | null): string 
     const match = queue.find(
       (item) => item.token === token && (!teamId || !item.teamId || item.teamId === teamId)
     );
-    return match?.client_id ?? null;
+    return match ?? null;
   } catch {
     return null;
   }
@@ -221,17 +221,23 @@ function ScanProcessor() {
     }
 
     const activeTeamId = getStoredActiveTeamId();
+    const storedOffline = getStoredOfflineScan(token, activeTeamId);
     let clientId =
       clientIdByTokenRef.current.get(token) ??
-      getStoredOfflineClientId(token, activeTeamId);
+      storedOffline?.client_id ??
+      null;
     if (!clientId) {
       clientId = createClientId();
     }
     clientIdByTokenRef.current.set(token, clientId);
 
+    const preservedGeo = storedOffline?.geo;
+    const preservedScannedAt = storedOffline?.scannedAt;
+
     setStatus('validating');
     setMessage('Vérification de la session…');
-    const geoPromise = captureScanGeo();
+    // Préserver le GPS d'origine si le scan a déjà été enregistré hors-ligne sur place
+    const geoPromise = preservedGeo ? Promise.resolve(preservedGeo) : captureScanGeo();
 
     // Vérifier la session pendant que la géolocalisation s'acquiert.
     try {
@@ -275,7 +281,12 @@ function ScanProcessor() {
       const res = await fetch('/api/scan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token, geo, client_id: clientId }),
+        body: JSON.stringify({
+          token,
+          geo,
+          client_id: clientId,
+          ...(preservedScannedAt ? { scannedAt: preservedScannedAt } : {}),
+        }),
         signal: AbortSignal.timeout(8000),
       });
 
@@ -297,14 +308,9 @@ function ScanProcessor() {
           const errMsg =
             (typeof data.error === 'string' && data.error) || 'Validation refusée.';
           if (res.status === 409) {
-            const isCompletedMsg = errMsg.toLowerCase().includes('terminé');
             setErrorKind('generic');
             setStatus('already_validated');
-            setMessage(
-              isCompletedMsg
-                ? 'Parcours déjà terminé par ton équipe !'
-                : 'Balise déjà validée par ton équipe !'
-            );
+            setMessage(errMsg || 'Balise déjà validée par ton équipe !');
             return;
           }
           if (res.status === 423) {

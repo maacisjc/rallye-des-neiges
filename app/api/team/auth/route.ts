@@ -32,9 +32,16 @@ export async function POST(req: Request) {
     const name = typeof body.name === 'string' ? body.name.trim() : '';
     const password = typeof body.password === 'string' ? body.password : '';
 
-    if (name.length < 2) {
+    if (name.length < 2 || name.length > 40) {
       return NextResponse.json(
-        { error: "Le nom d'équipe doit contenir au moins 2 caractères." },
+        { error: "Le nom d'équipe doit contenir entre 2 et 40 caractères." },
+        { status: 400 }
+      );
+    }
+
+    if (password.length > 128) {
+      return NextResponse.json(
+        { error: 'Le mot de passe ne peut pas dépasser 128 caractères.' },
         { status: 400 }
       );
     }

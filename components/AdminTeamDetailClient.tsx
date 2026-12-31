@@ -45,6 +45,7 @@ export default function AdminTeamDetailClient({
   } | null>(null);
 
   const [advancing, setAdvancing] = useState(false);
+  const [validatingArrival, setValidatingArrival] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const [reverting, setReverting] = useState(false);
   const [updatingScanId, setUpdatingScanId] = useState<string | null>(null);
@@ -151,6 +152,48 @@ export default function AdminTeamDetailClient({
       setStatusMsg({ text: 'Erreur réseau lors de la validation.', tone: 'error' });
     } finally {
       setAdvancing(false);
+    }
+  };
+
+  const handleForceValidateArrival = async () => {
+    if (!detail) return;
+    if (
+      !window.confirm(
+        `Valider manuellement l'Arrivée (Fût) pour « ${detail.team.name} » ?\n\nCela arrête immédiatement leur chrono sans pénalité (cas batterie morte / balise abîmée).`
+      )
+    ) {
+      return;
+    }
+
+    setValidatingArrival(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'force_validate_arrival',
+          teamId: detail.team.id,
+          note: 'Validation manuelle Arrivée (fiche équipe)',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMsg({
+          text: data.error || "Validation manuelle de l'Arrivée impossible.",
+          tone: 'error',
+        });
+        return;
+      }
+      setStatusMsg({
+        text: `Arrivée (${data.beaconName || 'Fût'}) validée manuellement pour « ${detail.team.name} ».`,
+        tone: 'success',
+      });
+      await loadDetail({ silent: true });
+    } catch {
+      setStatusMsg({ text: "Erreur réseau lors de la validation d'Arrivée.", tone: 'error' });
+    } finally {
+      setValidatingArrival(false);
     }
   };
 
@@ -656,7 +699,7 @@ export default function AdminTeamDetailClient({
                   <>
                     <button
                       type="button"
-                      disabled={advancing || skipping || reverting}
+                      disabled={advancing || validatingArrival || skipping || reverting}
                       onClick={() => void handleForceAdvance()}
                       className="min-h-[46px] px-4 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
                     >
@@ -667,7 +710,7 @@ export default function AdminTeamDetailClient({
                     {remainingBeacons >= 2 && (
                       <button
                         type="button"
-                        disabled={advancing || skipping || reverting}
+                        disabled={advancing || validatingArrival || skipping || reverting}
                         onClick={() => void handleSkipCurrentBeacon()}
                         className="min-h-[46px] px-4 bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
                       >
@@ -677,10 +720,22 @@ export default function AdminTeamDetailClient({
                     )}
                   </>
                 )}
+                {detail.team.total_steps > 0 && !isArrivalValidated && (
+                  <button
+                    type="button"
+                    disabled={advancing || validatingArrival || skipping || reverting}
+                    onClick={() => void handleForceValidateArrival()}
+                    className="min-h-[46px] px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
+                  >
+                    <TrophyIcon size={16} />
+                    {validatingArrival ? 'Validation…' : "Valider l'Arrivée (Fût)"}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={
                     advancing ||
+                    validatingArrival ||
                     skipping ||
                     reverting ||
                     (!isArrivalValidated && detail.team.current_step === 0)

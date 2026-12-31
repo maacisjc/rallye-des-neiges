@@ -444,8 +444,10 @@ export async function GET(req: Request) {
       if (b.current_step !== a.current_step) {
         return b.current_step - a.current_step;
       }
-      const aTime = a.last_scan_at ? new Date(a.last_scan_at).getTime() : Number.POSITIVE_INFINITY;
-      const bTime = b.last_scan_at ? new Date(b.last_scan_at).getTime() : Number.POSITIVE_INFINITY;
+      const aBase = a.last_scan_at ? new Date(a.last_scan_at).getTime() : Number.POSITIVE_INFINITY;
+      const bBase = b.last_scan_at ? new Date(b.last_scan_at).getTime() : Number.POSITIVE_INFINITY;
+      const aTime = Number.isFinite(aBase) ? aBase + (a.penalty_minutes ?? 0) * 60_000 : aBase;
+      const bTime = Number.isFinite(bBase) ? bBase + (b.penalty_minutes ?? 0) * 60_000 : bBase;
       if (aTime !== bTime) {
         return aTime - bTime;
       }
@@ -1019,7 +1021,7 @@ export async function POST(req: Request) {
       ] = await Promise.all([
         supabase
           .from('teams')
-          .select('id, name, beacon_order')
+          .select('id, name, beacon_order, finished_at')
           .eq('id', teamId)
           .maybeSingle(),
         supabase
@@ -1047,6 +1049,13 @@ export async function POST(req: Request) {
 
       if (!targetTeam) {
         return NextResponse.json({ error: 'Équipe introuvable.' }, { status: 404 });
+      }
+
+      if ((targetTeam as { finished_at?: string | null }).finished_at) {
+        return NextResponse.json(
+          { error: 'Cette équipe a déjà validé son Arrivée.' },
+          { status: 409 }
+        );
       }
 
       const existingOrder = Array.isArray(targetTeam.beacon_order)
@@ -1151,6 +1160,64 @@ export async function POST(req: Request) {
         beaconName: result.beaconName,
         clue: result.clue ?? null,
         isCompleted: Boolean(result.isCompleted),
+      });
+    }
+
+    if (body.action === 'force_validate_arrival') {
+      if (!hasValidAdminSessionCookie(req)) {
+        return NextResponse.json({ error: 'Cookie de session admin requis.' }, { status: 401 });
+      }
+      const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
+      const note =
+        typeof body.note === 'string' && body.note.trim()
+          ? body.note.trim().slice(0, 200)
+          : 'Validation manuelle Arrivée (admin)';
+
+      if (!teamId || !UUID_REGEX.test(teamId)) {
+        return NextResponse.json({ error: "ID d'équipe invalide." }, { status: 400 });
+      }
+
+      const { data: rpcData, error: rpcErr } = await supabase.rpc('force_validate_arrival', {
+        p_team_id: teamId,
+        p_admin_note: note,
+      });
+
+      if (rpcErr || !rpcData) {
+        console.error('force_validate_arrival RPC error:', rpcErr);
+        return NextResponse.json(
+          {
+            error:
+              "Erreur serveur lors de la validation manuelle de l'Arrivée (vérifie que la migration SQL P0 est appliquée).",
+          },
+          { status: 500 }
+        );
+      }
+
+      const result = rpcData as {
+        status?: number;
+        error?: string;
+        teamId?: string;
+        teamName?: string;
+        beaconName?: string;
+        finishedAt?: string;
+        stepNumber?: number;
+        totalSteps?: number;
+      };
+      if (result.status && result.status !== 200) {
+        return NextResponse.json(
+          { error: result.error || "Validation manuelle de l'Arrivée refusée." },
+          { status: result.status }
+        );
+      }
+
+      return NextResponse.json({
+        success: true,
+        teamId: result.teamId,
+        teamName: result.teamName,
+        beaconName: result.beaconName,
+        finishedAt: result.finishedAt,
+        stepNumber: result.stepNumber,
+        totalSteps: result.totalSteps,
       });
     }
 
@@ -1655,11 +1722,26 @@ export async function PATCH(req: Request) {
         updates.is_start_point = body.isStartPoint;
       }
       if (typeof body.isArrival === 'boolean') {
-        updates.is_arrival = body.isArrival;
         if (body.isArrival) {
+          const { data: allTeams } = await supabase
+            .from('teams')
+            .select('id, beacon_order');
+          const usedInRoute = (allTeams || []).some(
+            (t) => Array.isArray(t.beacon_order) && (t.beacon_order as string[]).includes(id)
+          );
+          if (usedInRoute) {
+            return NextResponse.json(
+              {
+                error:
+                  'Cette balise est déjà incluse dans un parcours attribué. Régénère les parcours ou crée une balise Arrivée dédiée.',
+              },
+              { status: 409 }
+            );
+          }
           updates.is_start_point = false;
           updates.loop_order = null;
         }
+        updates.is_arrival = body.isArrival;
       }
 
       const { data: beacon, error } = await supabase
