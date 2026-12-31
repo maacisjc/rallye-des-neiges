@@ -22,13 +22,17 @@ export async function GET() {
   try {
     const supabase = getServiceSupabase();
 
-    const [settingsRes, lobbyTeamsRes] = await Promise.all([
+    const [settingsRes, nonTestTeamsRes] = await Promise.all([
       supabase
         .from('game_settings')
         .select('planned_start_time, is_started, registrations_open, updated_at')
         .eq('id', 1)
         .maybeSingle(),
-      supabase.from('lobby_teams').select('name').order('name', { ascending: true }),
+      supabase
+        .from('teams')
+        .select('name')
+        .eq('is_test', false)
+        .order('name', { ascending: true }),
     ]);
 
     let settings: GameSettings = {
@@ -68,28 +72,28 @@ export async function GET() {
 
     // Lecture publique strictement limitée au nom des équipes du jeu (hors équipes de test)
     let teamNames: string[] = [];
-    const nonTestTeamsRes = await supabase
-      .from('teams')
-      .select('name')
-      .eq('is_test', false)
-      .order('name', { ascending: true });
-
     if (!nonTestTeamsRes.error && Array.isArray(nonTestTeamsRes.data)) {
       teamNames = nonTestTeamsRes.data
         .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
         .filter(Boolean);
-    } else if (!lobbyTeamsRes.error && Array.isArray(lobbyTeamsRes.data)) {
-      teamNames = lobbyTeamsRes.data
-        .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
-        .filter(Boolean);
     } else {
-      const { data: fallbackTeams } = await supabase
-        .from('teams')
+      const lobbyTeamsRes = await supabase
+        .from('lobby_teams')
         .select('name')
         .order('name', { ascending: true });
-      teamNames = (fallbackTeams || [])
-        .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
-        .filter(Boolean);
+      if (!lobbyTeamsRes.error && Array.isArray(lobbyTeamsRes.data)) {
+        teamNames = lobbyTeamsRes.data
+          .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
+          .filter(Boolean);
+      } else {
+        const { data: fallbackTeams } = await supabase
+          .from('teams')
+          .select('name')
+          .order('name', { ascending: true });
+        teamNames = (fallbackTeams || [])
+          .map((row) => (typeof row.name === 'string' ? row.name.trim() : ''))
+          .filter(Boolean);
+      }
     }
 
     const payload: LobbyResponse = {

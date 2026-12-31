@@ -1,9 +1,14 @@
-const CACHE_NAME = 'rallye-neiges-v3';
+const CACHE_NAME = 'rallye-neiges-v4';
 const PRECACHE_URLS = [
   '/',
+  '/lobby',
   '/scan',
   '/manifest.webmanifest',
   '/icon-player.png',
+  '/cse-logo.webp',
+  '/leaflet/marker-icon.png',
+  '/leaflet/marker-icon-2x.png',
+  '/leaflet/marker-shadow.png',
 ];
 
 self.addEventListener('install', (event) => {
@@ -38,9 +43,11 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Ne jamais mettre en cache les routes API, le HMR ni les payloads RSC
+  // Ne jamais mettre en cache les routes API, l'espace admin, le HMR ni les payloads RSC
   if (
     url.pathname.startsWith('/api/') ||
+    url.pathname === '/admin' ||
+    url.pathname.startsWith('/admin/') ||
     url.pathname.startsWith('/_next/webpack-hmr') ||
     url.searchParams.has('_rsc') ||
     request.headers.get('RSC') === '1'

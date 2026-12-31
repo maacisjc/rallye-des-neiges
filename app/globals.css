@@ -81,6 +81,14 @@ body {
   animation: confettiFall 1.9s cubic-bezier(0.25, 0.46, 0.45, 0.94) forwards;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .animate-ticket-reveal,
+  .animate-scan-pop,
+  .animate-confetti {
+    animation: none !important;
+  }
+}
+
 @page {
   size: A4 portrait;
   margin: 10mm;

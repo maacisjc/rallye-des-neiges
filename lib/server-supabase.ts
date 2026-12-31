@@ -1161,6 +1161,36 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
     });
   }
 
+  if (fnName === 'revert_last_step') {
+    const teamId = String(params.p_team_id || '');
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({ data: { status: 404, error: 'Équipe introuvable.' }, error: null });
+    }
+    if (team.current_step <= 0) {
+      return Promise.resolve({
+        data: { status: 409, error: 'Aucune étape à annuler pour cette équipe.' },
+        error: null,
+      });
+    }
+    const deletedStep = team.current_step;
+    const before = db.scans.length;
+    db.scans = db.scans.filter((s) => !(s.team_id === team.id && s.step_number === deletedStep));
+    team.current_step = Math.max(0, deletedStep - 1);
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        teamId: team.id,
+        teamName: team.name,
+        revertedStep: deletedStep,
+        currentStep: team.current_step,
+        deletedScans: before - db.scans.length,
+      },
+      error: null,
+    });
+  }
+
   if (fnName === 'delete_team_cascade') {
     const teamId = String(params.p_team_id || '');
     const team = db.teams.find((t) => t.id === teamId);
@@ -1217,7 +1247,7 @@ export function getSessionCookieOptions(req: Request, maxAge: number) {
 
   return {
     httpOnly: true,
-    sameSite: isHttps ? ('none' as const) : ('lax' as const),
+    sameSite: 'lax' as const,
     secure: isHttps,
     path: '/',
     maxAge,
@@ -1304,6 +1334,12 @@ function getConfiguredAdminPassword(): string | null {
 
 export function getAdminAuthStatus(): { configuredByEnv: boolean; needsSetup: boolean } {
   const configuredByEnv = Boolean(getConfiguredAdminPassword());
+  if (process.env.NODE_ENV === 'production') {
+    return {
+      configuredByEnv,
+      needsSetup: false,
+    };
+  }
   const hasClaimed = Boolean(globalForServer.__rallyeClaimedAdminHash);
   return {
     configuredByEnv,
@@ -1312,6 +1348,9 @@ export function getAdminAuthStatus(): { configuredByEnv: boolean; needsSetup: bo
 }
 
 export function claimInitialAdminPassword(password: string): boolean {
+  if (process.env.NODE_ENV === 'production') {
+    return false;
+  }
   if (getConfiguredAdminPassword() || globalForServer.__rallyeClaimedAdminHash) {
     return false;
   }

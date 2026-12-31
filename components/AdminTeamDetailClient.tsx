@@ -58,12 +58,9 @@ export default function AdminTeamDetailClient({
       if (!silent) setRefreshing(true);
 
       try {
-        const [detailRes, adminRes] = await Promise.all([
-          fetch(`/api/admin/teams/${encodeURIComponent(id)}`, {
-            cache: 'no-store',
-          }),
-          fetch('/api/admin', { cache: 'no-store' }).catch(() => null),
-        ]);
+        const detailRes = await fetch(`/api/admin/teams/${encodeURIComponent(id)}`, {
+          cache: 'no-store',
+        });
 
         if (detailRes.status === 401) {
           router.replace('/admin');
@@ -77,17 +74,13 @@ export default function AdminTeamDetailClient({
           return;
         }
 
-        if (adminRes && adminRes.ok) {
-          const adminData = (await adminRes.json().catch(() => null)) as {
-            gameState?: { status?: GameStatus };
-          } | null;
-          if (adminData?.gameState?.status) {
-            setGameStatus(adminData.gameState.status);
-          }
+        const typed = data as AdminTeamDetailResponse;
+        if (typed.gameStatus) {
+          setGameStatus(typed.gameStatus);
         }
 
         setError(null);
-        setDetail(data as AdminTeamDetailResponse);
+        setDetail(typed);
       } catch {
         setError('Erreur réseau lors du chargement de la fiche équipe.');
       } finally {

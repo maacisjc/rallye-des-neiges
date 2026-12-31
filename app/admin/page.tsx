@@ -370,8 +370,15 @@ export default function AdminPage() {
       if (data.gameState) {
         setGameState(data.gameState as GameState);
       }
-      if (typeof data.isStarted === 'boolean') {
-        setGameSettings((prev) => ({ ...prev, is_started: data.isStarted }));
+      if (typeof data.isStarted === 'boolean' || typeof data.registrationsOpen === 'boolean') {
+        setGameSettings((prev) => ({
+          ...prev,
+          is_started: typeof data.isStarted === 'boolean' ? data.isStarted : prev.is_started,
+          registrations_open:
+            typeof data.registrationsOpen === 'boolean'
+              ? data.registrationsOpen
+              : prev.registrations_open,
+        }));
       }
       const label = GAME_STATUS_OPTIONS.find((o) => o.value === nextStatus)?.label ?? nextStatus;
       notify(`État de la partie défini sur : ${label}.`, 'success');

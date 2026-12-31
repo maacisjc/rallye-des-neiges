@@ -77,26 +77,10 @@ export async function GET(req: Request) {
   try {
     const supabase = getServiceSupabase();
 
-    // 1. Chemin rapide : RPC + lecture game_state / game_settings en parallèle
-    const [{ data: rpcData, error: rpcErr }, gameStateRes, gameSettingsRes] = await Promise.all([
-      supabase.rpc('get_team_dashboard_state', {
-        p_team_id: teamId,
-      }),
-      supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
-      supabase
-        .from('game_settings')
-        .select('planned_start_time, is_started, registrations_open, updated_at')
-        .eq('id', 1)
-        .maybeSingle(),
-    ]);
-
-    const fallbackGameStatus: GameStatus = gameStateRes.error
-      ? 'waiting'
-      : resolveGameStatus(gameStateRes.data as GameStateRow | null);
-
-    const fetchedSettings: GameSettings = gameSettingsRes.error
-      ? normalizeGameSettings(null, fallbackGameStatus)
-      : normalizeGameSettings(gameSettingsRes.data as GameSettingsRow | null, fallbackGameStatus);
+    // 1. Chemin rapide : RPC unique (évite 2 requêtes DB redondantes toutes les 15 s)
+    const { data: rpcData, error: rpcErr } = await supabase.rpc('get_team_dashboard_state', {
+      p_team_id: teamId,
+    });
 
     if (!rpcErr && rpcData) {
       const result = rpcData as DashboardRpcResult;
@@ -106,21 +90,48 @@ export async function GET(req: Request) {
         return res;
       }
 
-      const gameSettings: GameSettings = result.gameSettings
-        ? {
-            planned_start_time:
-              result.gameSettings.planned_start_time ?? fetchedSettings.planned_start_time,
-            is_started:
-              typeof result.gameSettings.is_started === 'boolean'
-                ? result.gameSettings.is_started
-                : fetchedSettings.is_started,
-            registrations_open:
-              typeof result.gameSettings.registrations_open === 'boolean'
-                ? result.gameSettings.registrations_open
-                : fetchedSettings.registrations_open,
-            updated_at: result.gameSettings.updated_at ?? fetchedSettings.updated_at,
-          }
-        : fetchedSettings;
+      // Ne lire game_state / game_settings en complément que si une ancienne RPC ne les fournit pas
+      let fallbackGameStatus: GameStatus | null = isValidGameStatus(result.gameStatus)
+        ? result.gameStatus
+        : null;
+      let gameSettings: GameSettings | null =
+        result.gameSettings && typeof result.gameSettings.is_started === 'boolean'
+          ? {
+              planned_start_time: result.gameSettings.planned_start_time ?? null,
+              is_started: result.gameSettings.is_started,
+              registrations_open: result.gameSettings.registrations_open !== false,
+              updated_at: result.gameSettings.updated_at ?? null,
+            }
+          : null;
+
+      if (!fallbackGameStatus || !gameSettings) {
+        const [gameStateRes, gameSettingsRes] = await Promise.all([
+          fallbackGameStatus
+            ? Promise.resolve({ data: null, error: null })
+            : supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
+          gameSettings
+            ? Promise.resolve({ data: null, error: null })
+            : supabase
+                .from('game_settings')
+                .select('planned_start_time, is_started, registrations_open, updated_at')
+                .eq('id', 1)
+                .maybeSingle(),
+        ]);
+
+        if (!fallbackGameStatus) {
+          fallbackGameStatus = gameStateRes.error
+            ? 'waiting'
+            : resolveGameStatus(gameStateRes.data as GameStateRow | null);
+        }
+        if (!gameSettings) {
+          gameSettings = gameSettingsRes.error
+            ? normalizeGameSettings(null, fallbackGameStatus)
+            : normalizeGameSettings(
+                gameSettingsRes.data as GameSettingsRow | null,
+                fallbackGameStatus
+              );
+        }
+      }
 
       let isTest = Boolean(result.team?.is_test);
       if (result.team?.is_test === undefined) {
@@ -134,9 +145,7 @@ export async function GET(req: Request) {
         }
       }
 
-      const gameStatus: GameStatus = isValidGameStatus(result.gameStatus)
-        ? result.gameStatus
-        : fallbackGameStatus;
+      const gameStatus: GameStatus = fallbackGameStatus;
 
       const canAccessGame =
         gameSettings.is_started || isTest || gameStatus === 'finished';
@@ -180,6 +189,23 @@ export async function GET(req: Request) {
     if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
       throw rpcErr;
     }
+
+    const [gameStateRes, gameSettingsRes] = await Promise.all([
+      supabase.from('game_state').select('*').eq('id', 1).maybeSingle(),
+      supabase
+        .from('game_settings')
+        .select('planned_start_time, is_started, registrations_open, updated_at')
+        .eq('id', 1)
+        .maybeSingle(),
+    ]);
+
+    const fallbackGameStatus: GameStatus = gameStateRes.error
+      ? 'waiting'
+      : resolveGameStatus(gameStateRes.data as GameStateRow | null);
+
+    const fetchedSettings: GameSettings = gameSettingsRes.error
+      ? normalizeGameSettings(null, fallbackGameStatus)
+      : normalizeGameSettings(gameSettingsRes.data as GameSettingsRow | null, fallbackGameStatus);
 
     // 2. Fallback si get_team_dashboard_state n'est pas encore déployée
     let teamRes = await supabase

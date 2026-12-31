@@ -117,6 +117,7 @@ export type AdminTeamDetailResponse = {
   route: AdminTeamRouteItem[];
   scans: AdminTeamScan[];
   unlockedClues: UnlockedClue[];
+  gameStatus?: GameStatus;
 };
 
 export type AdminGpsAlert = {

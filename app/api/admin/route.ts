@@ -472,7 +472,10 @@ export async function POST(req: Request) {
           ? Number(body.longitude)
           : null;
 
-      if ((lat !== null && Number.isNaN(lat)) || (lng !== null && Number.isNaN(lng))) {
+      if (
+        (lat !== null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) ||
+        (lng !== null && (!Number.isFinite(lng) || lng < -180 || lng > 180))
+      ) {
         return NextResponse.json({ error: 'Coordonnées GPS invalides.' }, { status: 400 });
       }
 
@@ -866,6 +869,12 @@ export async function POST(req: Request) {
           { status: result.status }
         );
       }
+      const { data: settingsRow } = await supabase
+        .from('game_settings')
+        .select('registrations_open')
+        .eq('id', 1)
+        .maybeSingle();
+
       return NextResponse.json({
         success: true,
         gameState: result.gameState ?? { status: nextStatus, updated_at: new Date().toISOString() },
@@ -873,6 +882,12 @@ export async function POST(req: Request) {
           typeof result.isStarted === 'boolean'
             ? result.isStarted
             : nextStatus === 'running',
+        registrationsOpen:
+          settingsRow && typeof (settingsRow as { registrations_open?: boolean }).registrations_open === 'boolean'
+            ? (settingsRow as { registrations_open: boolean }).registrations_open
+            : nextStatus === 'running'
+              ? false
+              : undefined,
       });
     }
 
@@ -1058,9 +1073,9 @@ export async function PATCH(req: Request) {
     const supabase = getServiceSupabase();
 
     if (body.action === 'update_beacon') {
-      const { id } = body;
-      if (!id) {
-        return NextResponse.json({ error: 'ID de balise manquant.' }, { status: 400 });
+      const id = typeof body.id === 'string' ? body.id.trim() : '';
+      if (!id || !UUID_REGEX.test(id)) {
+        return NextResponse.json({ error: 'ID de balise invalide.' }, { status: 400 });
       }
 
       const updates: Record<string, unknown> = {};
@@ -1068,12 +1083,20 @@ export async function PATCH(req: Request) {
         updates.name = body.name.trim();
       }
       if ('latitude' in body) {
-        updates.latitude =
+        const lat =
           body.latitude === null || body.latitude === '' ? null : Number(body.latitude);
+        if (lat !== null && (!Number.isFinite(lat) || lat < -90 || lat > 90)) {
+          return NextResponse.json({ error: 'Latitude GPS invalide.' }, { status: 400 });
+        }
+        updates.latitude = lat;
       }
       if ('longitude' in body) {
-        updates.longitude =
+        const lng =
           body.longitude === null || body.longitude === '' ? null : Number(body.longitude);
+        if (lng !== null && (!Number.isFinite(lng) || lng < -180 || lng > 180)) {
+          return NextResponse.json({ error: 'Longitude GPS invalide.' }, { status: 400 });
+        }
+        updates.longitude = lng;
       }
 
       const { data: beacon, error } = await supabase
@@ -1196,6 +1219,9 @@ export async function DELETE(req: Request) {
     }
 
     if (type === 'clue') {
+      if (!UUID_REGEX.test(id)) {
+        return NextResponse.json({ error: "ID d'indice invalide." }, { status: 400 });
+      }
       const { error } = await supabase.from('clues').delete().eq('id', id);
       if (error) throw error;
 

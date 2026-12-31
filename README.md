@@ -61,18 +61,19 @@ L'interface est en français et conçue pour être utilisée principalement sur 
 app/
   admin/                 Interface d'administration et fiche détaillée d'équipe
   api/                   Routes API Next.js
+  lobby/                 Salle d'attente avant le top départ
   scan/                  Traitement d'un lien de scan
   page.tsx               Accueil, connexion et tableau de bord équipe
 components/              Composants d'interface réutilisables
 lib/                     Types, formatage, géométrie et accès serveur Supabase
 public/                  Icônes, manifestes, service worker et ressources cartographiques
 supabase/
-  schema.sql             Schéma initial et fonctions PostgreSQL
-  migrations/            Migrations SQL complémentaires
+  schema.sql             Schéma initial de base
+  migrations/            Migrations SQL chronologiques (source de vérité à jour)
 docs/                    Documentation et notes de projet
 ```
 
-Les principales pages sont [l'accueil](./app/page.tsx), [l'administration](./app/admin/page.tsx) et [l'écran de scan](./app/scan/page.tsx). Les opérations de validation et de gestion s'appuient sur les routes de [l'API](./app/api/) et les fonctions PostgreSQL définies dans [schema.sql](./supabase/schema.sql).
+Les principales pages sont [l'accueil](./app/page.tsx), [la salle d'attente](./app/lobby/page.tsx), [l'administration](./app/admin/page.tsx) et [l'écran de scan](./app/scan/page.tsx). Les opérations de validation et de gestion s'appuient sur les routes de [l'API](./app/api/) et les fonctions PostgreSQL définies dans [schema.sql](./supabase/schema.sql) puis mises à jour par les fichiers de [supabase/migrations/](./supabase/migrations/).
 
 ## Prérequis
 
@@ -106,7 +107,8 @@ Les variables suivantes sont lues côté serveur :
 
 | Variable | Rôle | Recommandation |
 | --- | --- | --- |
-| `NEXT_PUBLIC_SUPABASE_URL` | URL du projet Supabase utilisé par le serveur | Requise pour la base de données réelle |
+| `NEXT_PUBLIC_SUPABASE_URL` | URL du projet Supabase | Requise pour la base de données réelle |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Clé publique Supabase utilisée par le client pour le Realtime en salle d'attente (`/lobby`) | Recommandée (sinon repli automatique sur du polling) |
 | `SUPABASE_SERVICE_ROLE_KEY` | Clé serveur Supabase permettant les opérations de l'application | Requise pour la base réelle; ne jamais l'exposer au navigateur |
 | `ADMIN_PASSWORD` | Mot de passe stable de l'espace organisateur | Fortement recommandé, surtout en production |
 | `SESSION_SECRET` | Clé de signature des cookies de session | Définir une valeur aléatoire et stable en production |
@@ -136,19 +138,21 @@ Lorsque les identifiants Supabase ne sont pas configurés, l'accès serveur util
 
 1. Créez un projet Supabase et récupérez son URL ainsi que sa clé `service_role`.
 2. Renseignez `NEXT_PUBLIC_SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` dans `.env.local` pour le développement local ou dans les variables d'environnement du service de déploiement.
-3. Pour une nouvelle base, examinez puis exécutez [supabase/schema.sql](./supabase/schema.sql) dans l'éditeur SQL Supabase. Ce script crée les tables, les fonctions RPC et les règles d'accès requises par l'application.
-4. Pour une base déjà existante, vérifiez son état et les migrations applicables dans [supabase/migrations/](./supabase/migrations/) avant toute exécution. Faites une sauvegarde et ne lancez pas un script de schéma sur une base de production sans en avoir vérifié les effets.
-5. Connectez-vous à `/admin`, créez les balises et les indices, puis configurez les équipes et les parcours.
+3. Pour une **nouvelle base**, exécutez [supabase/schema.sql](./supabase/schema.sql) puis appliquez dans l'ordre chronologique les migrations de [supabase/migrations/](./supabase/migrations/) (`20261223_hardening.sql`, `20261226_lobby_rls.sql`, `20261229_audit_fixes.sql`, `20261229_qa_sql_fixes.sql`).
+4. Sur une **base déjà en place**, ne ré-exécutez **pas** `supabase/schema.sql` (qui écraserait les RPC plus récentes) : appliquez uniquement les nouvelles migrations éventuelles, et gérez toute la préparation directement depuis `/admin`.
+5. Connectez-vous à `/admin`, créez les balises et les indices, puis configurez les équipes, les parcours et le lancement depuis l'interface.
 
 Les données principales sont :
 
-| Table | Contenu |
+| Table / Vue | Contenu |
 | --- | --- |
 | `beacons` | Nom, token de scan et coordonnées optionnelles des balises |
 | `clues` | Indices ordonnés par numéro d'étape |
-| `teams` | Équipes, progression et ordre des balises de leur parcours |
+| `teams` | Équipes, progression, ordre des balises et drapeau `is_test` |
 | `scans` | Validations, horaires, données GPS et alertes éventuelles |
 | `game_state` | État global de la partie (`waiting`, `running` ou `finished`) |
+| `game_settings` | Paramètres de la salle d'attente (`is_started`, `planned_start_time`, `registrations_open`) |
+| `lobby_teams` | Vue publique exposant uniquement le nom des équipes du jeu en salle d'attente |
 
 La validation d'un scan et plusieurs opérations de gestion s'effectuent via des fonctions RPC PostgreSQL. La configuration de la base doit donc inclure les fonctions définies dans le schéma.
 
@@ -178,9 +182,11 @@ Les scans sont validés dans l'ordre du parcours attribué à chaque équipe. La
 | Route | Description |
 | --- | --- |
 | `/` | Connexion/création d'équipe et tableau de bord joueur |
+| `/lobby` | Salle d'attente (compte à rebours indicatif, règles, liste des équipes inscrites) |
 | `/scan?token=…` | Validation d'une balise depuis son QR code ou son lien NFC |
 | `/admin` | Tableau de bord organisateur |
 | `/admin/teams/[id]` | Détail d'une équipe |
+| `GET /api/lobby` | Paramètres du lobby et noms des équipes inscrites (hors test) |
 | `GET /api/team/state` | État et progression de l'équipe connectée |
 | `POST` / `DELETE /api/team/auth` | Création/connexion et déconnexion d'équipe |
 | `POST /api/scan` | Validation d'un scan de balise |

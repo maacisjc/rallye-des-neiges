@@ -56,9 +56,13 @@ export default function AdminQrModal({ beacon, onClose }: AdminQrModalProps) {
   const shortRef = formatShortToken(beacon.token, 8);
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(fullScanUrl);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      await navigator.clipboard.writeText(fullScanUrl);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Presse-papiers indisponible dans certains navigateurs mobiles
+    }
   };
 
   return (

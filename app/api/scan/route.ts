@@ -28,22 +28,6 @@ function parseFiniteNumber(val: unknown): number | null {
   return null;
 }
 
-function resolveGameStatus(
-  row: {
-    status?: string | null;
-    is_frozen?: boolean | null;
-    is_final_unlocked?: boolean | null;
-  } | null
-): 'waiting' | 'running' | 'finished' {
-  if (!row) return 'running';
-  if (row.status === 'waiting' || row.status === 'running' || row.status === 'finished') {
-    return row.status;
-  }
-  if (row.is_final_unlocked) return 'finished';
-  if (row.is_frozen) return 'waiting';
-  return 'running';
-}
-
 export async function POST(req: Request) {
   if (!isSameOriginRequest(req)) {
     return NextResponse.json({ error: 'Requête cross-origin refusée.' }, { status: 403 });

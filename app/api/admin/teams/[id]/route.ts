@@ -10,11 +10,24 @@ import type {
   AdminTeamDetailResponse,
   AdminTeamRouteItem,
   AdminTeamScan,
+  GameStatus,
   UnlockedClue,
 } from '@/lib/types';
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function resolveGameStatus(
+  row: { status?: string | null; is_frozen?: boolean | null; is_final_unlocked?: boolean | null } | null | undefined
+): GameStatus | undefined {
+  if (!row) return undefined;
+  if (row.status === 'waiting' || row.status === 'running' || row.status === 'finished') {
+    return row.status;
+  }
+  if (row.is_final_unlocked) return 'finished';
+  if (row.is_frozen) return 'waiting';
+  return 'running';
+}
 
 type TeamDetailRpcResult = AdminTeamDetailResponse & {
   found: boolean;
@@ -46,10 +59,27 @@ export async function GET(
   try {
     const supabase = getServiceSupabase();
 
-    // 1. Chemin principal : RPC PostgreSQL SECURITY DEFINER unique
-    const { data: rpcData, error: rpcErr } = await supabase.rpc('get_admin_team_detail', {
-      p_team_id: teamId,
-    });
+    // 1. Chemin principal : RPC PostgreSQL SECURITY DEFINER unique + statut global léger
+    const [{ data: rpcData, error: rpcErr }, gameStateRes] = await Promise.all([
+      supabase.rpc('get_admin_team_detail', {
+        p_team_id: teamId,
+      }),
+      supabase
+        .from('game_state')
+        .select('status, is_frozen, is_final_unlocked')
+        .eq('id', 1)
+        .maybeSingle(),
+    ]);
+
+    const gameStatus = gameStateRes.error
+      ? undefined
+      : resolveGameStatus(
+          gameStateRes.data as {
+            status?: string | null;
+            is_frozen?: boolean | null;
+            is_final_unlocked?: boolean | null;
+          } | null
+        );
 
     if (!rpcErr && rpcData) {
       const result = rpcData as TeamDetailRpcResult;
@@ -73,6 +103,7 @@ export async function GET(
         route: result.route ?? [],
         scans: result.scans ?? [],
         unlockedClues: result.unlockedClues ?? [],
+        gameStatus,
       });
     }
 
@@ -238,6 +269,7 @@ export async function GET(
       route,
       scans,
       unlockedClues,
+      gameStatus,
     };
 
     return NextResponse.json(payload);
