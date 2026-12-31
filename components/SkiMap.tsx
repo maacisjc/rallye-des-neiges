@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, TileLayer, Marker, Popup, Circle, useMap } from 'react-leaflet';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -13,6 +13,7 @@ import {
   MoveIcon,
   WifiOffIcon,
 } from '@/components/Icons';
+import { getDistanceMeters } from '@/lib/distance';
 import type { PublicBeacon, ValidatedBeacon } from '@/lib/types';
 
 const validatedIcon = new L.Icon({
@@ -43,6 +44,7 @@ const SAN_SICARIO_CENTER: [number, number] = [44.958, 6.803];
 interface SkiMapProps {
   activeBeacon: PublicBeacon | null;
   validatedBeacons: ValidatedBeacon[];
+  isVisible?: boolean;
   onPositionChange?: (pos: [number, number] | null, altitude?: number | null) => void;
 }
 
@@ -61,14 +63,21 @@ function hasCoords<T extends PublicBeacon>(
   );
 }
 
-function MapResizer({ isFullscreen }: { isFullscreen: boolean }) {
+function MapResizer({
+  isFullscreen,
+  isVisible,
+}: {
+  isFullscreen: boolean;
+  isVisible: boolean;
+}) {
   const map = useMap();
   useEffect(() => {
+    if (!isVisible) return;
     const timer = setTimeout(() => {
-      map.invalidateSize();
-    }, 150);
+      map.invalidateSize({ animate: false });
+    }, 120);
     return () => clearTimeout(timer);
-  }, [isFullscreen, map]);
+  }, [isFullscreen, isVisible, map]);
   return null;
 }
 
@@ -210,9 +219,10 @@ function CompactMapControls({
   );
 }
 
-export default function SkiMap({
+const SkiMap = memo(function SkiMap({
   activeBeacon,
   validatedBeacons,
+  isVisible = true,
   onPositionChange,
 }: SkiMapProps) {
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
@@ -224,18 +234,29 @@ export default function SkiMap({
   const [tileOfflineError, setTileOfflineError] = useState(false);
   const topoErrorCountRef = useRef(0);
   const osmErrorCountRef = useRef(0);
+  const lastEmittedGeoRef = useRef<{ lat: number; lng: number; alt: number | null } | null>(null);
 
-  const locatedActive = hasCoords(activeBeacon) ? activeBeacon : null;
-  const locatedValidated = validatedBeacons.filter(hasCoords);
+  const locatedActive = useMemo(
+    () => (hasCoords(activeBeacon) ? activeBeacon : null),
+    [activeBeacon]
+  );
+  const locatedValidated = useMemo(
+    () => validatedBeacons.filter(hasCoords),
+    [validatedBeacons]
+  );
 
-  const targetPos: [number, number] | null = locatedActive
-    ? [locatedActive.latitude, locatedActive.longitude]
-    : locatedValidated.length > 0
-      ? [
-          locatedValidated[locatedValidated.length - 1].latitude,
-          locatedValidated[locatedValidated.length - 1].longitude,
-        ]
-      : null;
+  const targetPos: [number, number] | null = useMemo(
+    () =>
+      locatedActive
+        ? [locatedActive.latitude, locatedActive.longitude]
+        : locatedValidated.length > 0
+          ? [
+              locatedValidated[locatedValidated.length - 1].latitude,
+              locatedValidated[locatedValidated.length - 1].longitude,
+            ]
+          : null,
+    [locatedActive, locatedValidated]
+  );
 
   const initialCenter: [number, number] = targetPos || SAN_SICARIO_CENTER;
   const draggingEnabled = isFullscreen || panUnlocked;
@@ -253,11 +274,26 @@ export default function SkiMap({
 
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
-        const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
         const alt =
           typeof pos.coords.altitude === 'number' && Number.isFinite(pos.coords.altitude)
             ? Math.round(pos.coords.altitude)
             : null;
+
+        // Filtre le micro-bruit GPS (< 4 m et < 5 m d'altitude) pour éviter des re-rendus inutiles
+        const prev = lastEmittedGeoRef.current;
+        if (prev) {
+          const moved = getDistanceMeters(prev.lat, prev.lng, lat, lng);
+          const altChanged =
+            alt !== prev.alt && (alt === null || prev.alt === null || Math.abs(alt - prev.alt) >= 5);
+          if (moved < 4 && !altChanged) {
+            return;
+          }
+        }
+        lastEmittedGeoRef.current = { lat, lng, alt };
+
+        const coords: [number, number] = [lat, lng];
         setUserPos(coords);
         setGpsError(null);
         onPositionChange?.(coords, alt);
@@ -297,12 +333,15 @@ export default function SkiMap({
         <MapContainer
           center={initialCenter}
           zoom={14}
+          minZoom={11}
+          maxZoom={18}
+          preferCanvas={true}
           dragging={draggingEnabled}
           scrollWheelZoom={draggingEnabled}
           className="w-full h-full z-0"
           zoomControl={false}
         >
-          <MapResizer isFullscreen={isFullscreen} />
+          <MapResizer isFullscreen={isFullscreen} isVisible={isVisible} />
           <MapDragController enabled={draggingEnabled} />
           <MapTargetFollower targetBeacon={locatedActive} />
 
@@ -310,6 +349,11 @@ export default function SkiMap({
             <TileLayer
               attribution='&copy; OpenStreetMap'
               url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              maxNativeZoom={19}
+              maxZoom={18}
+              updateWhenIdle={true}
+              updateWhenZooming={false}
+              keepBuffer={4}
               eventHandlers={{
                 tileerror: () => {
                   osmErrorCountRef.current += 1;
@@ -327,6 +371,11 @@ export default function SkiMap({
             <TileLayer
               attribution='&copy; OpenTopoMap'
               url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
+              maxNativeZoom={17}
+              maxZoom={18}
+              updateWhenIdle={true}
+              updateWhenZooming={false}
+              keepBuffer={4}
               eventHandlers={{
                 tileerror: () => {
                   topoErrorCountRef.current += 1;
@@ -344,6 +393,12 @@ export default function SkiMap({
           <TileLayer
             attribution='&copy; OpenSnowMap'
             url="https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png"
+            minZoom={11}
+            maxNativeZoom={18}
+            maxZoom={18}
+            updateWhenIdle={true}
+            updateWhenZooming={false}
+            keepBuffer={3}
             opacity={0.85}
           />
 
@@ -453,4 +508,6 @@ export default function SkiMap({
       )}
     </div>
   );
-}
+});
+
+export default SkiMap;

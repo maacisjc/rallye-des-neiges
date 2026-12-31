@@ -69,7 +69,7 @@ export default function AdminQrModal({ beacon, onClose }: AdminQrModalProps) {
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-[60] print:hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[60] print:hidden bg-black/80 flex items-center justify-center p-4"
     >
       <div className="bg-[#181A1F] border border-white/[0.1] rounded-lg max-w-md w-full overflow-hidden shadow-2xl">
         <div className="h-[3px] bg-[#FF3B00]" aria-hidden="true" />

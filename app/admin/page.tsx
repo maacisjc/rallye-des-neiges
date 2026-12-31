@@ -3,8 +3,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import AdminQrModal from '@/components/AdminQrModal';
-import AdminQrPrintSheet from '@/components/AdminQrPrintSheet';
 import CseMirusLogo from '@/components/CseMirusLogo';
 import type { AdminMapMode } from '@/components/AdminBeaconsMap';
 import {
@@ -56,6 +54,14 @@ import type {
   GameSettings,
   GameState,
 } from '@/lib/types';
+
+const AdminQrModal = dynamic(() => import('@/components/AdminQrModal'), {
+  ssr: false,
+});
+
+const AdminQrPrintSheet = dynamic(() => import('@/components/AdminQrPrintSheet'), {
+  ssr: false,
+});
 
 const AdminBeaconsMap = dynamic(() => import('@/components/AdminBeaconsMap'), {
   ssr: false,
@@ -223,6 +229,8 @@ export default function AdminPage() {
   const beaconsMapAnchorRef = useRef<HTMLDivElement | null>(null);
   const newBeaconNameInputRef = useRef<HTMLInputElement | null>(null);
   const mapFocusSeqRef = useRef(0);
+  const adminEtagRef = useRef<string | null>(null);
+  const inFlightAdminFetchRef = useRef<Promise<void> | null>(null);
 
   const notify = useCallback(
     (text: string, tone: 'success' | 'warning' | 'error' | 'info' = 'info') => {
@@ -234,115 +242,139 @@ export default function AdminPage() {
   const fetchAdminData = useCallback(
     async (options?: { silent?: boolean }) => {
       const silent = options?.silent ?? false;
+      if (inFlightAdminFetchRef.current && silent) {
+        return inFlightAdminFetchRef.current;
+      }
       if (!silent) setRefreshing(true);
 
-      try {
-        const res = await fetch('/api/admin', { cache: 'no-store' });
-        if (res.status === 401) {
-          const authData = (await res.json().catch(() => ({}))) as {
-            needsSetup?: boolean;
-          };
-          setAuthorized(false);
-          if (typeof authData.needsSetup === 'boolean') {
-            setNeedsSetup(authData.needsSetup);
+      const task = (async () => {
+        try {
+          const headers: HeadersInit = {};
+          if (silent && adminEtagRef.current) {
+            headers['If-None-Match'] = adminEtagRef.current;
           }
-          return;
-        }
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) {
-          if (!silent) notify(data.error || 'Erreur de chargement des données admin.', 'error');
-          return;
-        }
 
-        setAuthorized(true);
-        const loadedBeacons = (data.beacons || []) as AdminBeacon[];
-        const loadedClues = (data.clues || []) as AdminClue[];
-        setBeacons(loadedBeacons);
-        setClues(loadedClues);
-        setTeams((data.teams || []) as AdminTeam[]);
-        setGpsAlerts((data.gpsAlerts || []) as AdminGpsAlert[]);
-        if (typeof data.scansCount === 'number') {
-          setScansCount(data.scansCount);
-        }
-        if (typeof data.testScansCount === 'number') {
-          setTestScansCount(data.testScansCount);
-        }
-        if (data.gameState) {
-          setGameState(data.gameState as GameState);
-        }
-        if (data.gameSettings) {
-          const loadedSettings = data.gameSettings as GameSettings;
-          setGameSettings(loadedSettings);
-          if (!plannedStartDirtyRef.current) {
-            setPlannedStartInput(toLocalDateTimeInput(loadedSettings.planned_start_time));
+          const res = await fetch('/api/admin', {
+            cache: 'no-store',
+            headers,
+          });
+          if (res.status === 304) {
+            setAuthorized(true);
+            return;
           }
-          if (!plannedEndDirtyRef.current) {
-            setPlannedEndInput(toLocalDateTimeInput(loadedSettings.planned_end_time ?? null));
+          if (res.status === 401) {
+            adminEtagRef.current = null;
+            const authData = (await res.json().catch(() => ({}))) as {
+              needsSetup?: boolean;
+            };
+            setAuthorized(false);
+            if (typeof authData.needsSetup === 'boolean') {
+              setNeedsSetup(authData.needsSetup);
+            }
+            return;
           }
-          if (!broadcastDirtyRef.current) {
-            setBroadcastInput(loadedSettings.broadcast_message ?? '');
+          const nextEtag = res.headers.get('etag');
+          if (nextEtag) adminEtagRef.current = nextEtag;
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            if (!silent) notify(data.error || 'Erreur de chargement des données admin.', 'error');
+            return;
           }
-          if (!gpsPenaltyDirtyRef.current) {
-            setGpsPenaltyInput(String(loadedSettings.gps_penalty_minutes ?? 10));
-          }
-        }
-        setLastUpdatedAt(new Date().toISOString());
 
-        if (!initializedAccordionRef.current && loadedBeacons.length > 0) {
-          const initialExpanded: Record<string, boolean> = {};
-          const shouldExpandByDefault = loadedBeacons.length < 5;
-          for (const b of loadedBeacons) {
-            initialExpanded[b.id] = shouldExpandByDefault;
+          setAuthorized(true);
+          const loadedBeacons = (data.beacons || []) as AdminBeacon[];
+          const loadedClues = (data.clues || []) as AdminClue[];
+          setBeacons(loadedBeacons);
+          setClues(loadedClues);
+          setTeams((data.teams || []) as AdminTeam[]);
+          setGpsAlerts((data.gpsAlerts || []) as AdminGpsAlert[]);
+          if (typeof data.scansCount === 'number') {
+            setScansCount(data.scansCount);
           }
-          setExpandedBeaconIds(initialExpanded);
-          initializedAccordionRef.current = true;
-        }
-
-        setGpsEdits((prev) => {
-          const next: Record<string, { lat: string; lng: string; alt: string }> = {};
-          for (const b of loadedBeacons) {
-            if (dirtyGpsIdsRef.current.has(b.id) && prev[b.id]) {
-              next[b.id] = prev[b.id];
-            } else {
-              next[b.id] = {
-                lat: b.latitude != null ? String(b.latitude) : '',
-                lng: b.longitude != null ? String(b.longitude) : '',
-                alt: b.altitude != null ? String(b.altitude) : '',
-              };
+          if (typeof data.testScansCount === 'number') {
+            setTestScansCount(data.testScansCount);
+          }
+          if (data.gameState) {
+            setGameState(data.gameState as GameState);
+          }
+          if (data.gameSettings) {
+            const loadedSettings = data.gameSettings as GameSettings;
+            setGameSettings(loadedSettings);
+            if (!plannedStartDirtyRef.current) {
+              setPlannedStartInput(toLocalDateTimeInput(loadedSettings.planned_start_time));
+            }
+            if (!plannedEndDirtyRef.current) {
+              setPlannedEndInput(toLocalDateTimeInput(loadedSettings.planned_end_time ?? null));
+            }
+            if (!broadcastDirtyRef.current) {
+              setBroadcastInput(loadedSettings.broadcast_message ?? '');
+            }
+            if (!gpsPenaltyDirtyRef.current) {
+              setGpsPenaltyInput(String(loadedSettings.gps_penalty_minutes ?? 10));
             }
           }
-          return next;
-        });
+          setLastUpdatedAt(new Date().toISOString());
 
-        setClueEdits((prev) => {
-          const next: Record<string, string> = {};
-          for (const c of loadedClues) {
-            if (dirtyClueIdsRef.current.has(c.id) && prev[c.id] !== undefined) {
-              next[c.id] = prev[c.id];
-            } else {
-              next[c.id] = c.content;
+          if (!initializedAccordionRef.current && loadedBeacons.length > 0) {
+            const initialExpanded: Record<string, boolean> = {};
+            const shouldExpandByDefault = loadedBeacons.length < 5;
+            for (const b of loadedBeacons) {
+              initialExpanded[b.id] = shouldExpandByDefault;
             }
+            setExpandedBeaconIds(initialExpanded);
+            initializedAccordionRef.current = true;
           }
-          return next;
-        });
 
-        setClueCategoryEdits((prev) => {
-          const next: Record<string, ClueCategory> = {};
-          for (const c of loadedClues) {
-            if (dirtyClueIdsRef.current.has(c.id) && prev[c.id] !== undefined) {
-              next[c.id] = prev[c.id];
-            } else {
-              next[c.id] = c.category === 'zone' ? 'zone' : 'detail';
+          setGpsEdits((prev) => {
+            const next: Record<string, { lat: string; lng: string; alt: string }> = {};
+            for (const b of loadedBeacons) {
+              if (dirtyGpsIdsRef.current.has(b.id) && prev[b.id]) {
+                next[b.id] = prev[b.id];
+              } else {
+                next[b.id] = {
+                  lat: b.latitude != null ? String(b.latitude) : '',
+                  lng: b.longitude != null ? String(b.longitude) : '',
+                  alt: b.altitude != null ? String(b.altitude) : '',
+                };
+              }
             }
-          }
-          return next;
-        });
-      } catch {
-        if (!silent) notify('Impossible de contacter le serveur.', 'error');
-      } finally {
-        setLoading(false);
-        if (!silent) setRefreshing(false);
-      }
+            return next;
+          });
+
+          setClueEdits((prev) => {
+            const next: Record<string, string> = {};
+            for (const c of loadedClues) {
+              if (dirtyClueIdsRef.current.has(c.id) && prev[c.id] !== undefined) {
+                next[c.id] = prev[c.id];
+              } else {
+                next[c.id] = c.content;
+              }
+            }
+            return next;
+          });
+
+          setClueCategoryEdits((prev) => {
+            const next: Record<string, ClueCategory> = {};
+            for (const c of loadedClues) {
+              if (dirtyClueIdsRef.current.has(c.id) && prev[c.id] !== undefined) {
+                next[c.id] = prev[c.id];
+              } else {
+                next[c.id] = c.category === 'zone' ? 'zone' : 'detail';
+              }
+            }
+            return next;
+          });
+        } catch {
+          if (!silent) notify('Impossible de contacter le serveur.', 'error');
+        } finally {
+          setLoading(false);
+          if (!silent) setRefreshing(false);
+          inFlightAdminFetchRef.current = null;
+        }
+      })();
+
+      inFlightAdminFetchRef.current = task;
+      return task;
     },
     [notify]
   );
@@ -359,16 +391,20 @@ export default function AdminPage() {
     };
   }, [fetchAdminData]);
 
-  // Auto-refresh léger (18s) quand l'onglet est visible + refresh immédiat sur visibilitychange
+  // Auto-refresh léger (18s avec ETag 304) quand l'onglet est visible et en ligne
   useEffect(() => {
     if (!authorized || !autoRefresh || showPrintSheet || qrBeacon) return;
     const interval = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       void fetchAdminData({ silent: true });
     }, AUTO_REFRESH_INTERVAL_MS);
 
     const onVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
+      if (
+        document.visibilityState === 'visible' &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
         void fetchAdminData({ silent: true });
       }
     };
@@ -3721,7 +3757,7 @@ export default function AdminPage() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="reset-dialog-title"
-          className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[80] bg-black/80 flex items-center justify-center p-4"
         >
           <div className="bg-[#181A1F] border border-red-500/40 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
@@ -3779,12 +3815,14 @@ export default function AdminPage() {
         </div>
       )}
 
-      <AdminQrModal beacon={qrBeacon} onClose={() => setQrBeacon(null)} />
-      <AdminQrPrintSheet
-        open={showPrintSheet}
-        beacons={beacons}
-        onClose={() => setShowPrintSheet(false)}
-      />
+      {qrBeacon && <AdminQrModal beacon={qrBeacon} onClose={() => setQrBeacon(null)} />}
+      {showPrintSheet && (
+        <AdminQrPrintSheet
+          open={showPrintSheet}
+          beacons={beacons}
+          onClose={() => setShowPrintSheet(false)}
+        />
+      )}
     </div>
   );
 }

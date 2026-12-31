@@ -1104,7 +1104,7 @@ export default function AdminTeamDetailClient({
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-[60] print:hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[60] print:hidden bg-black/80 flex items-center justify-center p-4"
           >
             <div className="bg-[#181A1F] border border-white/[0.12] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
               <div className="flex items-center gap-2 text-red-400">
@@ -1143,7 +1143,7 @@ export default function AdminTeamDetailClient({
           <div
             role="dialog"
             aria-modal="true"
-            className="fixed inset-0 z-[60] print:hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+            className="fixed inset-0 z-[60] print:hidden bg-black/80 flex items-center justify-center p-4"
           >
             <div className="bg-[#181A1F] border border-white/[0.12] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
               <div className="flex items-center gap-2 text-red-400">

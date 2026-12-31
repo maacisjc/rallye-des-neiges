@@ -1,7 +1,6 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import jsQR from 'jsqr';
 import { AlertTriangleIcon, QrCodeIcon, RefreshIcon, XIcon } from '@/components/Icons';
 
 interface QrScannerModalProps {
@@ -9,6 +8,15 @@ interface QrScannerModalProps {
   onClose: () => void;
   onDetectedToken: (token: string) => void;
 }
+
+type NativeBarcodeDetector = {
+  detect: (source: ImageBitmapSource) => Promise<Array<{ rawValue?: string }>>;
+};
+
+type NativeBarcodeDetectorCtor = {
+  new (options?: { formats?: string[] }): NativeBarcodeDetector;
+  getSupportedFormats?: () => Promise<string[]>;
+};
 
 const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -23,6 +31,22 @@ function extractBeaconToken(rawValue: string): string | null {
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
     const token = parsed.searchParams.get('token')?.trim() || '';
     return UUID_REGEX.test(token) ? token : null;
+  } catch {
+    return null;
+  }
+}
+
+async function createNativeQrDetector(): Promise<NativeBarcodeDetector | null> {
+  if (typeof window === 'undefined') return null;
+  const Ctor = (window as unknown as { BarcodeDetector?: NativeBarcodeDetectorCtor })
+    .BarcodeDetector;
+  if (!Ctor) return null;
+  try {
+    if (typeof Ctor.getSupportedFormats === 'function') {
+      const formats = await Ctor.getSupportedFormats();
+      if (!formats.includes('qr_code')) return null;
+    }
+    return new Ctor({ formats: ['qr_code'] });
   } catch {
     return null;
   }
@@ -71,7 +95,7 @@ export default function QrScannerModal({
     }
   }, []);
 
-  // IMPORTANT : dépend uniquement de [open, stopCamera] pour éviter tout redémarrage/écran noir
+  // IMPORTANT : dépend uniquement de [open, stopCamera, retryCount] pour éviter tout redémarrage/écran noir
   // si le parent se re-rend (GPS watchPosition, polling réseau, toast, etc.)
   useEffect(() => {
     if (!open) {
@@ -124,11 +148,26 @@ export default function QrScannerModal({
       }
 
       try {
-        const stream = await acquireStream();
+        // Prépare en parallèle le flux caméra et le détecteur natif (accéléré matériel)
+        const [stream, nativeDetector] = await Promise.all([
+          acquireStream(),
+          createNativeQrDetector(),
+        ]);
 
         if (cancelled) {
           for (const t of stream.getTracks()) t.stop();
           return;
+        }
+
+        // Charge jsQR uniquement en repli si BarcodeDetector natif n'est pas disponible (ex. Safari iOS)
+        let jsQrDecode: typeof import('jsqr').default | null = null;
+        if (!nativeDetector) {
+          const mod = await import('jsqr');
+          jsQrDecode = mod.default;
+          if (cancelled) {
+            for (const t of stream.getTracks()) t.stop();
+            return;
+          }
         }
 
         // Stabilise le focus et le zoom (évite les sauts de focale / zoom sur les capteurs mobiles)
@@ -143,7 +182,11 @@ export default function QrScannerModal({
             if (Array.isArray(caps.focusMode) && caps.focusMode.includes('continuous')) {
               advanced.push({ focusMode: 'continuous' });
             }
-            if (caps.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number') {
+            if (
+              caps.zoom &&
+              typeof caps.zoom.min === 'number' &&
+              typeof caps.zoom.max === 'number'
+            ) {
               const targetZoom = Math.min(Math.max(1, caps.zoom.min), caps.zoom.max);
               advanced.push({ zoom: targetZoom });
             }
@@ -194,6 +237,20 @@ export default function QrScannerModal({
         }
 
         let lastScanTs = 0;
+        let nativeBusy = false;
+        let frameParity = 0;
+
+        const handleDecodedRaw = (rawValue: string) => {
+          const token = extractBeaconToken(rawValue);
+          if (token) {
+            handledRef.current = true;
+            stopCamera();
+            onDetectedTokenRef.current(token);
+            return true;
+          }
+          setScanHint('QR Code détecté mais non reconnu pour ce rallye…');
+          return false;
+        };
 
         const scanFrame = (ts: number) => {
           if (cancelled || handledRef.current) return;
@@ -201,41 +258,88 @@ export default function QrScannerModal({
           if (ts - lastScanTs >= 180) {
             lastScanTs = ts;
             const currentVideo = videoRef.current;
-            const canvas = canvasRef.current;
 
             if (
               currentVideo &&
-              canvas &&
               currentVideo.readyState >= currentVideo.HAVE_ENOUGH_DATA &&
               currentVideo.videoWidth > 0 &&
               currentVideo.videoHeight > 0
             ) {
-              const targetWidth = Math.min(currentVideo.videoWidth, 640);
-              const scale = targetWidth / currentVideo.videoWidth;
-              const targetHeight = Math.round(currentVideo.videoHeight * scale);
+              if (nativeDetector) {
+                if (!nativeBusy) {
+                  nativeBusy = true;
+                  nativeDetector
+                    .detect(currentVideo)
+                    .then((codes) => {
+                      if (cancelled || handledRef.current) return;
+                      for (const code of codes) {
+                        if (code.rawValue && handleDecodedRaw(code.rawValue)) {
+                          return;
+                        }
+                      }
+                    })
+                    .catch(() => {
+                      // Ignorer les erreurs ponctuelles d'image
+                    })
+                    .finally(() => {
+                      nativeBusy = false;
+                    });
+                }
+              } else if (jsQrDecode) {
+                const canvas = canvasRef.current;
+                if (canvas) {
+                  // Alterne entre recadrage central rapide (viseur) et cadre complet pour économiser ~45% CPU
+                  frameParity = (frameParity + 1) % 3;
+                  const useCenterCrop = frameParity !== 0;
 
-              if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
-                canvas.width = targetWidth;
-                canvas.height = targetHeight;
-              }
+                  const vw = currentVideo.videoWidth;
+                  const vh = currentVideo.videoHeight;
+                  const ctx = canvas.getContext('2d', { willReadFrequently: true });
 
-              const ctx = canvas.getContext('2d', { willReadFrequently: true });
-              if (ctx) {
-                ctx.drawImage(currentVideo, 0, 0, targetWidth, targetHeight);
-                const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
-                const decoded = jsQR(imgData.data, targetWidth, targetHeight, {
-                  inversionAttempts: 'attemptBoth',
-                });
+                  if (ctx) {
+                    let targetWidth: number;
+                    let targetHeight: number;
 
-                if (decoded?.data) {
-                  const token = extractBeaconToken(decoded.data);
-                  if (token) {
-                    handledRef.current = true;
-                    stopCamera();
-                    onDetectedTokenRef.current(token);
-                    return;
+                    if (useCenterCrop) {
+                      const cropSide = Math.round(Math.min(vw, vh) * 0.78);
+                      const sx = Math.round((vw - cropSide) / 2);
+                      const sy = Math.round((vh - cropSide) / 2);
+                      targetWidth = Math.min(cropSide, 420);
+                      targetHeight = targetWidth;
+                      if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+                        canvas.width = targetWidth;
+                        canvas.height = targetHeight;
+                      }
+                      ctx.drawImage(
+                        currentVideo,
+                        sx,
+                        sy,
+                        cropSide,
+                        cropSide,
+                        0,
+                        0,
+                        targetWidth,
+                        targetHeight
+                      );
+                    } else {
+                      targetWidth = Math.min(vw, 560);
+                      targetHeight = Math.round((vh * targetWidth) / vw);
+                      if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
+                        canvas.width = targetWidth;
+                        canvas.height = targetHeight;
+                      }
+                      ctx.drawImage(currentVideo, 0, 0, targetWidth, targetHeight);
+                    }
+
+                    const imgData = ctx.getImageData(0, 0, targetWidth, targetHeight);
+                    const decoded = jsQrDecode(imgData.data, targetWidth, targetHeight, {
+                      inversionAttempts: 'attemptBoth',
+                    });
+
+                    if (decoded?.data && handleDecodedRaw(decoded.data)) {
+                      return;
+                    }
                   }
-                  setScanHint('QR Code détecté mais non reconnu pour ce rallye…');
                 }
               }
             }

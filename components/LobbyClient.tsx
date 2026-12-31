@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import CseMirusLogo from '@/components/CseMirusLogo';
 import GameRules from '@/components/GameRules';
@@ -11,7 +11,6 @@ import {
   RefreshIcon,
   UsersIcon,
 } from '@/components/Icons';
-import { getBrowserSupabase } from '@/lib/client-supabase';
 import { plural } from '@/lib/format';
 import { formatTimeShortFR } from '@/lib/san-sicario';
 import type { GameSettings, LobbyResponse, TeamStateResponse } from '@/lib/types';
@@ -23,6 +22,107 @@ function formatCountdown(remainingMs: number): string {
   const seconds = totalSeconds % 60;
   return [hours, minutes, seconds].map((n) => String(n).padStart(2, '0')).join(':');
 }
+
+/**
+ * Compte à rebours isolé : le tick 1 s ne re-rend que ce bloc,
+ * jamais les règles ni la liste des équipes.
+ */
+const LobbyCountdownCard = memo(function LobbyCountdownCard({
+  plannedStartTime,
+  plannedEndTime,
+  serverOffsetMs,
+  refreshing,
+  onRefresh,
+}: {
+  plannedStartTime: string | null;
+  plannedEndTime?: string | null;
+  serverOffsetMs: number;
+  refreshing: boolean;
+  onRefresh: () => void;
+}) {
+  const [nowMs, setNowMs] = useState<number>(0);
+
+  const plannedMs = useMemo(() => {
+    if (!plannedStartTime) return null;
+    const parsed = new Date(plannedStartTime).getTime();
+    return Number.isFinite(parsed) ? parsed : null;
+  }, [plannedStartTime]);
+
+  useEffect(() => {
+    if (plannedMs === null) return;
+    const initTimer = setTimeout(() => {
+      setNowMs(Date.now());
+    }, 0);
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        setNowMs(Date.now());
+      }
+    }, 1000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(timer);
+    };
+  }, [plannedMs]);
+
+  const remainingMs =
+    plannedMs !== null && nowMs > 0 ? plannedMs - (nowMs + serverOffsetMs) : null;
+  const countdownReachedZero = remainingMs === null || remainingMs <= 0;
+
+  return (
+    <section className="bg-[#FF3B00] text-white border-2 border-[#0E0E0E] rounded-sm shadow-[4px_4px_0px_#0E0E0E] overflow-hidden">
+      <div className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-mono font-bold tracking-widest uppercase border-b border-white/25">
+        <span>TOP DÉPART INDICATIF</span>
+        {plannedStartTime && (
+          <span className="tabular-nums">{formatTimeShortFR(plannedStartTime)}</span>
+        )}
+      </div>
+
+      <div className="p-5 sm:p-6 text-center space-y-3">
+        {countdownReachedZero ? (
+          <div className="space-y-2 py-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-sm bg-[#0E0E0E] text-white text-xs font-mono font-bold">
+              <RefreshIcon size={13} className="animate-spin text-[#FF3B00]" />
+              <span>00:00:00</span>
+            </div>
+            <p className="text-lg sm:text-xl font-black text-white leading-snug">
+              En attente du top départ de l&apos;organisation...
+            </p>
+            <p className="text-xs text-white/85">
+              La carte s&apos;ouvrira automatiquement dès que l&apos;organisation lance le jeu.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-2 py-1">
+            <p className="text-5xl sm:text-6xl font-black tracking-tight text-white font-mono tabular-nums leading-none">
+              {formatCountdown(remainingMs!)}
+            </p>
+            <div className="h-2 w-full mirus-ruler-light my-2" aria-hidden="true" />
+            <p className="text-xs font-mono font-bold text-white/95 uppercase tracking-wider">
+              DÉPART PRÉVU {formatTimeShortFR(plannedStartTime)}
+              {plannedEndTime && <> • FIN {formatTimeShortFR(plannedEndTime)}</>}
+            </p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={refreshing}
+          onClick={onRefresh}
+          className="mt-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 bg-[#0E0E0E] hover:bg-[#262626] disabled:opacity-60 rounded-sm text-xs font-mono font-bold uppercase tracking-wider text-white transition"
+        >
+          <RefreshIcon size={14} className={refreshing ? 'animate-spin' : ''} />
+          {refreshing ? 'Actualisation…' : 'Actualiser'}
+        </button>
+      </div>
+
+      <div className="h-6 bg-[#0E0E0E] flex items-center justify-center">
+        <span className="text-[10px] font-mono font-bold tracking-[0.22em] text-white/85 uppercase">
+          CHASSE AU FÛT • VIA LATTEA
+        </span>
+      </div>
+    </section>
+  );
+});
 
 export default function LobbyClient() {
   const [loading, setLoading] = useState(true);
@@ -41,13 +141,17 @@ export default function LobbyClient() {
   });
   const [teams, setTeams] = useState<string[]>([]);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
-  const [nowMs, setNowMs] = useState<number>(0);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [redirectingToGame, setRedirectingToGame] = useState(false);
 
   const redirectedRef = useRef(false);
   const isAdminPreviewRef = useRef(false);
+  const teamVerifiedRef = useRef(false);
+  const lobbyEtagRef = useRef<string | null>(null);
+  const inFlightRef = useRef<Promise<void> | null>(null);
+  const lastWakeFetchRef = useRef<number>(0);
+  const realtimeSubscribedRef = useRef(false);
 
   const goToGame = useCallback(() => {
     if (isAdminPreviewRef.current) return;
@@ -58,108 +162,135 @@ export default function LobbyClient() {
   }, []);
 
   const loadLobbyData = useCallback(
-    async (options?: { manual?: boolean }) => {
+    async (options?: { manual?: boolean; checkTeam?: boolean }) => {
+      if (inFlightRef.current && !options?.manual) {
+        return inFlightRef.current;
+      }
+
       const manual = options?.manual ?? false;
+      const shouldCheckTeam = options?.checkTeam ?? (!teamVerifiedRef.current || manual);
       if (manual) setRefreshing(true);
 
-      try {
-        const previewRequested =
-          typeof window !== 'undefined' &&
-          new URLSearchParams(window.location.search).get('preview') === '1';
+      const task = (async () => {
+        try {
+          const previewRequested =
+            typeof window !== 'undefined' &&
+            new URLSearchParams(window.location.search).get('preview') === '1';
 
-        const [teamRes, lobbyRes] = await Promise.all([
-          previewRequested
-            ? Promise.resolve(null)
-            : fetch('/api/team/state', {
-                cache: 'no-store',
-                signal: AbortSignal.timeout(8000),
-              }),
-          fetch('/api/lobby', {
-            cache: 'no-store',
-            signal: AbortSignal.timeout(8000),
-          }),
-        ]);
-
-        let lobbyData: LobbyResponse | null = null;
-        if (lobbyRes.ok) {
-          lobbyData = (await lobbyRes.json()) as LobbyResponse;
-          const serverTime = new Date(lobbyData.serverNow).getTime();
-          if (Number.isFinite(serverTime)) {
-            const clientNow = Date.now();
-            setServerOffsetMs(serverTime - clientNow);
-            setNowMs(clientNow);
+          const lobbyHeaders: HeadersInit = {};
+          if (lobbyEtagRef.current && !manual) {
+            lobbyHeaders['If-None-Match'] = lobbyEtagRef.current;
           }
-          setSettings(lobbyData.settings);
-          setTeams(Array.isArray(lobbyData.teams) ? lobbyData.teams : []);
-        }
 
-        // Mode aperçu organisateur en lecture seule (ne redirige jamais vers / ni vers la course)
-        if (
-          lobbyData?.isAdminPreview &&
-          (previewRequested || !teamRes || teamRes.status === 401 || teamRes.status === 404)
-        ) {
-          isAdminPreviewRef.current = true;
-          setIsAdminPreview(true);
-          setTeamName('');
-          return;
-        }
+          const [teamRes, lobbyRes] = await Promise.all([
+            previewRequested || !shouldCheckTeam || isAdminPreviewRef.current
+              ? Promise.resolve(null)
+              : fetch('/api/team/state', {
+                  cache: 'no-store',
+                  signal: AbortSignal.timeout(8000),
+                }),
+            fetch('/api/lobby', {
+              cache: 'no-store',
+              headers: lobbyHeaders,
+              signal: AbortSignal.timeout(8000),
+            }),
+          ]);
 
-        if (!teamRes || teamRes.status === 401 || teamRes.status === 404) {
-          window.location.replace('/');
-          return;
-        }
+          let lobbyData: LobbyResponse | null = null;
+          if (lobbyRes.status === 304) {
+            // Aucun changement côté lobby (0 octet transféré)
+          } else if (lobbyRes.ok) {
+            const nextEtag = lobbyRes.headers.get('etag');
+            if (nextEtag) lobbyEtagRef.current = nextEtag;
+            lobbyData = (await lobbyRes.json()) as LobbyResponse;
+            const serverTime = new Date(lobbyData.serverNow).getTime();
+            if (Number.isFinite(serverTime)) {
+              setServerOffsetMs(serverTime - Date.now());
+            }
+            setSettings(lobbyData.settings);
+            setTeams(Array.isArray(lobbyData.teams) ? lobbyData.teams : []);
+          }
 
-        if (teamRes.ok) {
-          const teamData = (await teamRes.json()) as TeamStateResponse;
-          setTeamName(teamData.team.name);
-
-          // Bypass équipe test ou partie déjà lancée / terminée
+          // Mode aperçu organisateur en lecture seule (ne redirige jamais vers / ni vers la course)
           if (
-            teamData.team.is_test === true ||
-            teamData.gameSettings?.is_started === true ||
-            teamData.gameStatus === 'finished'
+            lobbyData?.isAdminPreview &&
+            (previewRequested ||
+              (!teamVerifiedRef.current &&
+                (!teamRes || teamRes.status === 401 || teamRes.status === 404)))
           ) {
+            isAdminPreviewRef.current = true;
+            setIsAdminPreview(true);
+            setTeamName('');
+            return;
+          }
+
+          if (shouldCheckTeam && !isAdminPreviewRef.current) {
+            if (!teamRes || teamRes.status === 401 || teamRes.status === 404) {
+              window.location.replace('/');
+              return;
+            }
+
+            if (teamRes.ok) {
+              const teamData = (await teamRes.json()) as TeamStateResponse;
+              teamVerifiedRef.current = true;
+              setTeamName(teamData.team.name);
+
+              // Bypass équipe test ou partie déjà lancée / terminée
+              if (
+                teamData.team.is_test === true ||
+                teamData.gameSettings?.is_started === true ||
+                teamData.gameStatus === 'finished'
+              ) {
+                goToGame();
+                return;
+              }
+
+              if (teamData.gameSettings) {
+                setSettings(teamData.gameSettings);
+              }
+            }
+          }
+
+          if (lobbyData?.settings.is_started) {
             goToGame();
             return;
           }
 
-          if (teamData.gameSettings) {
-            setSettings(teamData.gameSettings);
+          if (redirectedRef.current) {
+            redirectedRef.current = false;
+            setRedirectingToGame(false);
           }
+        } catch {
+          // Erreur réseau transitoire : on conserve l'affichage courant
+        } finally {
+          setLoading(false);
+          if (manual) setRefreshing(false);
+          inFlightRef.current = null;
         }
+      })();
 
-        if (lobbyData?.settings.is_started) {
-          goToGame();
-          return;
-        }
-
-        if (redirectedRef.current) {
-          redirectedRef.current = false;
-          setRedirectingToGame(false);
-        }
-      } catch {
-        // Erreur réseau transitoire : on conserve l'affichage courant
-      } finally {
-        setLoading(false);
-        if (manual) setRefreshing(false);
-      }
+      inFlightRef.current = task;
+      return task;
     },
     [goToGame]
   );
 
-  // Chargement initial + événements focus / retour réseau
+  // Chargement initial + événements focus / retour réseau (coalescés pour éviter les appels en rafale)
   useEffect(() => {
     let active = true;
     (async () => {
       await Promise.resolve();
       if (!active) return;
-      await loadLobbyData();
+      await loadLobbyData({ checkTeam: true });
     })();
 
     const onVisibleOrOnline = () => {
-      if (!document.hidden) {
-        void loadLobbyData();
-      }
+      if (document.hidden) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      if (now - lastWakeFetchRef.current < 3000) return;
+      lastWakeFetchRef.current = now;
+      void loadLobbyData({ checkTeam: false });
     };
 
     window.addEventListener('online', onVisibleOrOnline);
@@ -177,103 +308,102 @@ export default function LobbyClient() {
     };
   }, [loadLobbyData]);
 
-  // Abonnement Supabase Realtime sur public.game_settings (redirection automatique au top départ + broadcast live)
+  // Abonnement Supabase Realtime (importé paresseusement) + polling adaptatif 304
   useEffect(() => {
-    const supabase = getBrowserSupabase();
-    const hasRealtime = Boolean(supabase);
+    let cancelled = false;
+    let cleanupChannel: (() => void) | null = null;
+    realtimeSubscribedRef.current = false;
 
-    let channel: ReturnType<NonNullable<typeof supabase>['channel']> | null = null;
-    if (supabase) {
-      channel = supabase
-        .channel('lobby-game-settings')
-        .on(
-          'postgres_changes',
-          {
-            event: '*',
-            schema: 'public',
-            table: 'game_settings',
-            filter: 'id=eq.1',
-          },
-          (payload) => {
-            const row = payload.new as Partial<GameSettings> | undefined;
-            if (!row) return;
-            setSettings((prev) => ({
-              ...prev,
-              phase: row.phase ?? prev.phase,
-              planned_start_time:
-                'planned_start_time' in row
-                  ? (row.planned_start_time ?? null)
-                  : prev.planned_start_time,
-              planned_end_time:
-                'planned_end_time' in row
-                  ? (row.planned_end_time ?? null)
-                  : prev.planned_end_time,
-              is_started: typeof row.is_started === 'boolean' ? row.is_started : prev.is_started,
-              registrations_open:
-                typeof row.registrations_open === 'boolean'
-                  ? row.registrations_open
-                  : prev.registrations_open,
-              broadcast_message:
-                'broadcast_message' in row
-                  ? (row.broadcast_message ?? null)
-                  : prev.broadcast_message,
-              broadcast_updated_at:
-                'broadcast_updated_at' in row
-                  ? (row.broadcast_updated_at ?? null)
-                  : prev.broadcast_updated_at,
-              gps_penalty_minutes:
-                typeof row.gps_penalty_minutes === 'number'
-                  ? row.gps_penalty_minutes
-                  : prev.gps_penalty_minutes,
-              updated_at: row.updated_at ?? prev.updated_at,
-            }));
+    void import('@/lib/client-supabase')
+      .then(({ getBrowserSupabase }) => {
+        if (cancelled) return;
+        const supabase = getBrowserSupabase();
+        if (!supabase) return;
 
-            if (row.is_started === true && !isAdminPreviewRef.current) {
-              goToGame();
+        const channel = supabase
+          .channel('lobby-game-settings')
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'game_settings',
+              filter: 'id=eq.1',
+            },
+            (payload) => {
+              const row = payload.new as Partial<GameSettings> | undefined;
+              if (!row) return;
+              setSettings((prev) => ({
+                ...prev,
+                phase: row.phase ?? prev.phase,
+                planned_start_time:
+                  'planned_start_time' in row
+                    ? (row.planned_start_time ?? null)
+                    : prev.planned_start_time,
+                planned_end_time:
+                  'planned_end_time' in row
+                    ? (row.planned_end_time ?? null)
+                    : prev.planned_end_time,
+                is_started:
+                  typeof row.is_started === 'boolean' ? row.is_started : prev.is_started,
+                registrations_open:
+                  typeof row.registrations_open === 'boolean'
+                    ? row.registrations_open
+                    : prev.registrations_open,
+                broadcast_message:
+                  'broadcast_message' in row
+                    ? (row.broadcast_message ?? null)
+                    : prev.broadcast_message,
+                broadcast_updated_at:
+                  'broadcast_updated_at' in row
+                    ? (row.broadcast_updated_at ?? null)
+                    : prev.broadcast_updated_at,
+                gps_penalty_minutes:
+                  typeof row.gps_penalty_minutes === 'number'
+                    ? row.gps_penalty_minutes
+                    : prev.gps_penalty_minutes,
+                updated_at: row.updated_at ?? prev.updated_at,
+              }));
+
+              if (row.is_started === true && !isAdminPreviewRef.current) {
+                goToGame();
+              }
             }
-          }
-        )
-        .subscribe();
-    }
+          )
+          .subscribe((status) => {
+            realtimeSubscribedRef.current = status === 'SUBSCRIBED';
+          });
 
-    const pollMs = hasRealtime ? 15_000 : 5_000;
+        cleanupChannel = () => {
+          realtimeSubscribedRef.current = false;
+          void supabase.removeChannel(channel);
+        };
+      })
+      .catch(() => {
+        // Fallback polling uniquement
+      });
+
+    let lastPollAt = Date.now();
     const intervalId = setInterval(() => {
-      if (!document.hidden && !redirectedRef.current) {
-        void loadLobbyData();
-      }
-    }, pollMs);
+      if (document.hidden || redirectedRef.current) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const targetInterval = realtimeSubscribedRef.current ? 30_000 : 10_000;
+      const now = Date.now();
+      if (now - lastPollAt < targetInterval) return;
+      lastPollAt = now;
+      void loadLobbyData({ checkTeam: false });
+    }, 5_000);
 
     return () => {
+      cancelled = true;
       clearInterval(intervalId);
-      if (supabase && channel) {
-        void supabase.removeChannel(channel);
-      }
+      cleanupChannel?.();
     };
   }, [goToGame, loadLobbyData]);
 
-  // Horloge locale synchronisée sur l'heure serveur (ne démarre JAMAIS le jeu automatiquement)
-  useEffect(() => {
-    const initTimer = setTimeout(() => {
-      setNowMs(Date.now());
-    }, 0);
-    const timer = setInterval(() => {
-      setNowMs(Date.now());
-    }, 1000);
-    return () => {
-      clearTimeout(initTimer);
-      clearInterval(timer);
-    };
-  }, []);
-
-  const plannedMs = useMemo(() => {
-    if (!settings.planned_start_time) return null;
-    const parsed = new Date(settings.planned_start_time).getTime();
-    return Number.isFinite(parsed) ? parsed : null;
-  }, [settings.planned_start_time]);
-
-  const remainingMs =
-    plannedMs !== null && nowMs > 0 ? plannedMs - (nowMs + serverOffsetMs) : null;
-  const countdownReachedZero = remainingMs === null || remainingMs <= 0;
+  const handleManualRefresh = useCallback(() => {
+    void loadLobbyData({ manual: true, checkTeam: true });
+  }, [loadLobbyData]);
 
   const handleLogoutConfirmed = async () => {
     setLoggingOut(true);
@@ -365,61 +495,14 @@ export default function LobbyClient() {
           </div>
         )}
 
-        {/* Carte principale : compte à rebours indicatif Mirus Cor */}
-        <section className="bg-[#FF3B00] text-white border-2 border-[#0E0E0E] rounded-sm shadow-[4px_4px_0px_#0E0E0E] overflow-hidden">
-          <div className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-mono font-bold tracking-widest uppercase border-b border-white/25">
-            <span>TOP DÉPART INDICATIF</span>
-            {settings.planned_start_time && (
-              <span className="tabular-nums">{formatTimeShortFR(settings.planned_start_time)}</span>
-            )}
-          </div>
-
-          <div className="p-5 sm:p-6 text-center space-y-3">
-            {countdownReachedZero ? (
-              <div className="space-y-2 py-2">
-                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-sm bg-[#0E0E0E] text-white text-xs font-mono font-bold">
-                  <RefreshIcon size={13} className="animate-spin text-[#FF3B00]" />
-                  <span>00:00:00</span>
-                </div>
-                <p className="text-lg sm:text-xl font-black text-white leading-snug">
-                  En attente du top départ de l&apos;organisation...
-                </p>
-                <p className="text-xs text-white/85">
-                  La carte s&apos;ouvrira automatiquement dès que l&apos;organisation lance le jeu.
-                </p>
-              </div>
-            ) : (
-              <div className="space-y-2 py-1">
-                <p className="text-5xl sm:text-6xl font-black tracking-tight text-white font-mono tabular-nums leading-none">
-                  {formatCountdown(remainingMs!)}
-                </p>
-                <div className="h-2 w-full mirus-ruler-light my-2" aria-hidden="true" />
-                <p className="text-xs font-mono font-bold text-white/95 uppercase tracking-wider">
-                  DÉPART PRÉVU {formatTimeShortFR(settings.planned_start_time)}
-                  {settings.planned_end_time && (
-                    <> • FIN {formatTimeShortFR(settings.planned_end_time)}</>
-                  )}
-                </p>
-              </div>
-            )}
-
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => void loadLobbyData({ manual: true })}
-              className="mt-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 bg-[#0E0E0E] hover:bg-[#262626] disabled:opacity-60 rounded-sm text-xs font-mono font-bold uppercase tracking-wider text-white transition"
-            >
-              <RefreshIcon size={14} className={refreshing ? 'animate-spin' : ''} />
-              {refreshing ? 'Actualisation…' : 'Actualiser'}
-            </button>
-          </div>
-
-          <div className="h-6 bg-[#0E0E0E] flex items-center justify-center">
-            <span className="text-[10px] font-mono font-bold tracking-[0.22em] text-white/85 uppercase">
-              CHASSE AU FÛT • VIA LATTEA
-            </span>
-          </div>
-        </section>
+        {/* Carte principale : compte à rebours indicatif isolé */}
+        <LobbyCountdownCard
+          plannedStartTime={settings.planned_start_time}
+          plannedEndTime={settings.planned_end_time}
+          serverOffsetMs={serverOffsetMs}
+          refreshing={refreshing}
+          onRefresh={handleManualRefresh}
+        />
 
         {/* Règles unifiées du jeu */}
         <section className="bg-white border-2 border-[#0E0E0E] rounded-sm p-5 shadow-[4px_4px_0px_#0E0E0E] space-y-3">
@@ -514,7 +597,7 @@ export default function LobbyClient() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="lobby-logout-title"
-          className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/75 flex items-center justify-center p-4"
         >
           <div className="bg-white border-2 border-[#0E0E0E] rounded-sm max-w-sm w-full p-5 space-y-4 shadow-[5px_5px_0px_#0E0E0E]">
             <div className="space-y-1.5">

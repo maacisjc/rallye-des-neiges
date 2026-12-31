@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { jsonWithEtag } from '@/lib/http-cache';
 import {
   TEAM_COOKIE_NAME,
   getAuthenticatedTeamId,
@@ -186,7 +187,7 @@ export async function GET(req: Request) {
 
       // Verrouillage backend strict : aucune balise, coordonnée ni indice tant que le jeu n'est pas lancé
       if (!canAccessGame) {
-        return NextResponse.json({
+        return jsonWithEtag(req, {
           team: {
             id: result.team.id,
             name: result.team.name,
@@ -208,7 +209,7 @@ export async function GET(req: Request) {
         });
       }
 
-      return NextResponse.json({
+      return jsonWithEtag(req, {
         team: {
           ...result.team,
           is_test: isTest,
@@ -288,7 +289,7 @@ export async function GET(req: Request) {
       fetchedSettings.is_started || isTest || fallbackGameStatus === 'finished';
 
     if (!canAccessGame) {
-      return NextResponse.json({
+      return jsonWithEtag(req, {
         team: {
           id: team.id,
           name: team.name,
@@ -362,7 +363,7 @@ export async function GET(req: Request) {
       (c) => c.step_number >= 1 && c.step_number <= currentStep
     );
 
-    return NextResponse.json({
+    return jsonWithEtag(req, {
       team: {
         id: team.id,
         name: team.name,

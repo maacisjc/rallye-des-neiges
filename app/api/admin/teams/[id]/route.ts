@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { jsonWithEtag } from '@/lib/http-cache';
 import {
   getServiceSupabase,
   hashPassword,
@@ -109,7 +110,7 @@ export async function GET(
           isTest = Boolean((flagRow as { is_test?: boolean }).is_test);
         }
       }
-      return NextResponse.json({
+      const payload = {
         team: { ...result.team, is_test: isTest },
         stats: result.stats,
         route: result.route ?? [],
@@ -117,6 +118,14 @@ export async function GET(
         unlockedClues: result.unlockedClues ?? [],
         gameStatus,
         gpsPenaltyDefault,
+      };
+      return jsonWithEtag(req, payload, {
+        fingerprintSource: result.team?.finished_at
+          ? payload
+          : {
+              ...payload,
+              stats: { ...payload.stats, raw_elapsed_ms: null, total_elapsed_ms: null },
+            },
       });
     }
 
@@ -286,7 +295,11 @@ export async function GET(
       gpsPenaltyDefault,
     };
 
-    return NextResponse.json(payload);
+    return jsonWithEtag(req, payload, {
+      fingerprintSource: isCompleted
+        ? payload
+        : { ...payload, stats: { ...payload.stats, total_elapsed_ms: null } },
+    });
   } catch {
     return NextResponse.json(
       { error: "Impossible de charger le détail de l'équipe." },

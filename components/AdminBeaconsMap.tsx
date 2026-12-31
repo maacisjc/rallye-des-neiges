@@ -90,44 +90,54 @@ function getEffectiveCoords(
   return null;
 }
 
+const numberedIconCache = new Map<string, L.DivIcon>();
+
 function buildNumberedIcon(
   orderNum: number,
   variant: 'ok' | 'out' | 'dirty' | 'selected' | 'move' | 'start' | 'arrival'
 ): L.DivIcon {
+  const cacheKey = variant === 'arrival' ? 'arrival' : `${orderNum}:${variant}`;
+  const cached = numberedIconCache.get(cacheKey);
+  if (cached) return cached;
+
+  let icon: L.DivIcon;
   if (variant === 'arrival') {
-    return new L.DivIcon({
+    icon = new L.DivIcon({
       className: 'admin-beacon-arrival-marker',
       html: `<div style="width:34px;height:34px;border-radius:9999px;background:#7c3aed;border:3px solid #fde047;color:#ffffff;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #0f172a,0 4px 14px rgba(124,58,237,0.65);cursor:pointer;">FIN</div>`,
       iconSize: [34, 34],
       iconAnchor: [17, 17],
       popupAnchor: [0, -17],
     });
+  } else {
+    const palette = {
+      ok: { bg: '#059669', ring: '#ffffff', shadow: 'rgba(5,150,105,0.45)', size: 28 },
+      start: { bg: '#0284c7', ring: '#fde047', shadow: 'rgba(2,132,199,0.6)', size: 32 },
+      out: { bg: '#ea580c', ring: '#ffffff', shadow: 'rgba(234,88,12,0.55)', size: 28 },
+      dirty: { bg: '#d97706', ring: '#fef08a', shadow: 'rgba(217,119,6,0.6)', size: 30 },
+      selected: { bg: '#2563eb', ring: '#ffffff', shadow: 'rgba(37,99,235,0.65)', size: 34 },
+      move: { bg: '#2563eb', ring: '#93c5fd', shadow: 'rgba(37,99,235,0.75)', size: 36 },
+    }[variant];
+
+    const half = Math.round(palette.size / 2);
+    const pulse =
+      variant === 'move'
+        ? 'box-shadow:0 0 0 4px rgba(59,130,246,0.35),0 6px 16px rgba(15,23,42,0.45);'
+        : `box-shadow:0 0 0 2px #0f172a,0 4px 12px ${palette.shadow};`;
+
+    const label = variant === 'start' ? `★${orderNum}` : String(orderNum);
+
+    icon = new L.DivIcon({
+      className: 'admin-beacon-marker',
+      html: `<div style="width:${palette.size}px;height:${palette.size}px;border-radius:9999px;background:${palette.bg};border:2.5px solid ${palette.ring};color:#ffffff;font-weight:800;font-size:${variant === 'start' ? 10 : variant === 'selected' || variant === 'move' ? 13 : 11}px;display:flex;align-items:center;justify-content:center;${pulse}cursor:${variant === 'move' ? 'grab' : 'pointer'};">${label}</div>`,
+      iconSize: [palette.size, palette.size],
+      iconAnchor: [half, half],
+      popupAnchor: [0, -half],
+    });
   }
 
-  const palette = {
-    ok: { bg: '#059669', ring: '#ffffff', shadow: 'rgba(5,150,105,0.45)', size: 28 },
-    start: { bg: '#0284c7', ring: '#fde047', shadow: 'rgba(2,132,199,0.6)', size: 32 },
-    out: { bg: '#ea580c', ring: '#ffffff', shadow: 'rgba(234,88,12,0.55)', size: 28 },
-    dirty: { bg: '#d97706', ring: '#fef08a', shadow: 'rgba(217,119,6,0.6)', size: 30 },
-    selected: { bg: '#2563eb', ring: '#ffffff', shadow: 'rgba(37,99,235,0.65)', size: 34 },
-    move: { bg: '#2563eb', ring: '#93c5fd', shadow: 'rgba(37,99,235,0.75)', size: 36 },
-  }[variant];
-
-  const half = Math.round(palette.size / 2);
-  const pulse =
-    variant === 'move'
-      ? 'box-shadow:0 0 0 4px rgba(59,130,246,0.35),0 6px 16px rgba(15,23,42,0.45);'
-      : `box-shadow:0 0 0 2px #0f172a,0 4px 12px ${palette.shadow};`;
-
-  const label = variant === 'start' ? `★${orderNum}` : String(orderNum);
-
-  return new L.DivIcon({
-    className: 'admin-beacon-marker',
-    html: `<div style="width:${palette.size}px;height:${palette.size}px;border-radius:9999px;background:${palette.bg};border:2.5px solid ${palette.ring};color:#ffffff;font-weight:800;font-size:${variant === 'start' ? 10 : variant === 'selected' || variant === 'move' ? 13 : 11}px;display:flex;align-items:center;justify-content:center;${pulse}cursor:${variant === 'move' ? 'grab' : 'pointer'};">${label}</div>`,
-    iconSize: [palette.size, palette.size],
-    iconAnchor: [half, half],
-    popupAnchor: [0, -half],
-  });
+  numberedIconCache.set(cacheKey, icon);
+  return icon;
 }
 
 function buildDraftIcon(): L.DivIcon {
@@ -542,6 +552,9 @@ export default function AdminBeaconsMap({
         <MapContainer
           center={DEFAULT_CENTER}
           zoom={13}
+          minZoom={11}
+          maxZoom={18}
+          preferCanvas={true}
           dragging={true}
           scrollWheelZoom={true}
           zoomControl={false}
@@ -565,6 +578,11 @@ export default function AdminBeaconsMap({
             <TileLayer
               attribution='&copy; OpenStreetMap'
               url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              maxNativeZoom={19}
+              maxZoom={18}
+              updateWhenIdle={true}
+              updateWhenZooming={false}
+              keepBuffer={4}
               eventHandlers={{
                 tileerror: () => {
                   osmErrorCountRef.current += 1;
@@ -582,6 +600,11 @@ export default function AdminBeaconsMap({
             <TileLayer
               attribution='&copy; OpenTopoMap'
               url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
+              maxNativeZoom={17}
+              maxZoom={18}
+              updateWhenIdle={true}
+              updateWhenZooming={false}
+              keepBuffer={4}
               eventHandlers={{
                 tileerror: () => {
                   topoErrorCountRef.current += 1;
@@ -600,6 +623,12 @@ export default function AdminBeaconsMap({
             <TileLayer
               attribution='&copy; OpenSnowMap'
               url="https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png"
+              minZoom={11}
+              maxNativeZoom={18}
+              maxZoom={18}
+              updateWhenIdle={true}
+              updateWhenZooming={false}
+              keepBuffer={3}
               opacity={0.85}
             />
           )}
@@ -833,7 +862,7 @@ export default function AdminBeaconsMap({
 
         {/* Bandeau contextuel : placement nouvelle balise */}
         {mapMode.type === 'new' && (
-          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-[#111214]/95 backdrop-blur border border-cyan-400/60 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-[#111214]/95 border border-cyan-400/60 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <MapPinIcon size={15} className="text-cyan-300 shrink-0" />
               <span className="font-semibold">
@@ -854,7 +883,7 @@ export default function AdminBeaconsMap({
 
         {/* Bandeau contextuel : déplacement d'une balise existante */}
         {mapMode.type === 'move' && movingBeacon && (
-          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-[#111214]/95 backdrop-blur border border-blue-400/70 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-[#111214]/95 border border-blue-400/70 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <MoveIcon size={15} className="text-blue-300 shrink-0" />
               <span className="font-semibold truncate">

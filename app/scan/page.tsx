@@ -47,6 +47,28 @@ type OfflineScanItem = {
 
 const DEFINITIVE_SCAN_ERROR_STATUSES = new Set([400, 403, 404, 409, 423]);
 const ACTIVE_TEAM_STORAGE_KEY = 'rallye_active_team_id';
+const CACHED_TEAM_STATE_KEY = 'rallye_cached_team_state';
+
+function hasCachedStartedTeamSession(teamId: string | null): boolean {
+  if (!teamId) return false;
+  try {
+    const raw = localStorage.getItem(CACHED_TEAM_STATE_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as {
+      team?: { id?: string; is_test?: boolean };
+      gameSettings?: { is_started?: boolean };
+      gameStatus?: string;
+    } | null;
+    if (!parsed?.team || parsed.team.id !== teamId) return false;
+    return Boolean(
+      parsed.gameSettings?.is_started ||
+        parsed.team.is_test ||
+        parsed.gameStatus === 'finished'
+    );
+  } catch {
+    return false;
+  }
+}
 
 const CONFETTI_PIECES = [
   { left: '8%', color: '#FF3B00', delay: '0s' },
@@ -234,43 +256,48 @@ function ScanProcessor() {
     const preservedScannedAt = storedOffline?.scannedAt;
 
     setStatus('validating');
-    setMessage('Vérification de la session…');
     // Préserver le GPS d'origine si le scan a déjà été enregistré hors-ligne sur place
     const geoPromise = preservedGeo ? Promise.resolve(preservedGeo) : captureScanGeo();
 
-    // Vérifier la session pendant que la géolocalisation s'acquiert.
-    try {
-      const authRes = await fetch('/api/team/state', {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(2500),
-      });
-      if (authRes.status === 401 || authRes.status === 404) {
-        setStatus('auth_required');
-        setMessage("Tu dois d'abord te connecter à ton équipe pour valider cette balise.");
-        return;
-      }
-      if (authRes.ok) {
-        const stateData = (await authRes.json().catch(() => null)) as {
-          team?: { is_test?: boolean };
-          gameSettings?: { is_started?: boolean };
-          gameStatus?: string;
-        } | null;
-        if (
-          stateData?.gameSettings?.is_started === false &&
-          !stateData?.team?.is_test &&
-          stateData?.gameStatus !== 'finished'
-        ) {
-          setErrorKind('waiting');
-          setStatus('error');
-          setMessage(
-            "Le rallye n'a pas encore commencé. Tu vas être redirigé vers la salle d'attente."
-          );
-          window.location.replace('/lobby');
+    // Optimisation réseau : si une session d'équipe en course est déjà en cache local,
+    // on économise le pré-appel GET /api/team/state (POST /api/scan valide déjà cookie + statut atomiquement).
+    const skipPreflight = hasCachedStartedTeamSession(activeTeamId);
+
+    if (!skipPreflight) {
+      setMessage('Vérification de la session…');
+      try {
+        const authRes = await fetch('/api/team/state', {
+          cache: 'no-store',
+          signal: AbortSignal.timeout(2500),
+        });
+        if (authRes.status === 401 || authRes.status === 404) {
+          setStatus('auth_required');
+          setMessage("Tu dois d'abord te connecter à ton équipe pour valider cette balise.");
           return;
         }
+        if (authRes.ok) {
+          const stateData = (await authRes.json().catch(() => null)) as {
+            team?: { is_test?: boolean };
+            gameSettings?: { is_started?: boolean };
+            gameStatus?: string;
+          } | null;
+          if (
+            stateData?.gameSettings?.is_started === false &&
+            !stateData?.team?.is_test &&
+            stateData?.gameStatus !== 'finished'
+          ) {
+            setErrorKind('waiting');
+            setStatus('error');
+            setMessage(
+              "Le rallye n'a pas encore commencé. Tu vas être redirigé vers la salle d'attente."
+            );
+            window.location.replace('/lobby');
+            return;
+          }
+        }
+      } catch {
+        // Réseau indisponible ou lent : on poursuit vers la capture GPS + tentative/file hors-ligne
       }
-    } catch {
-      // Réseau indisponible ou lent : on poursuit vers la capture GPS + tentative/file hors-ligne
     }
 
     setMessage('Acquisition GPS et validation de la balise…');

@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { jsonWithEtag } from '@/lib/http-cache';
 import {
   ADMIN_COOKIE_NAME,
   checkLoginRateLimit,
@@ -460,7 +461,7 @@ export async function GET(req: Request) {
     const gameScansCount = scans.filter((s) => !testTeamIds.has(s.team_id)).length;
     const testScansCount = scans.length - gameScansCount;
 
-    return NextResponse.json({
+    const payload = {
       beacons,
       clues,
       teams: enrichedTeams,
@@ -469,6 +470,28 @@ export async function GET(req: Request) {
       gameSettings,
       scansCount: gameScansCount,
       testScansCount,
+    };
+
+    // Empreinte stable pour 304 Not Modified : on ignore raw_elapsed_ms / net_elapsed_ms
+    // calculés sur Date.now() pour les équipes qui n'ont pas encore validé l'Arrivée.
+    const fingerprintSource = {
+      beacons,
+      clues,
+      teams: enrichedTeams.map((t) =>
+        t.finished_at
+          ? t
+          : { ...t, raw_elapsed_ms: null, net_elapsed_ms: null }
+      ),
+      gpsAlerts,
+      gameState,
+      gameSettings,
+      scansCount: gameScansCount,
+      testScansCount,
+    };
+
+    return jsonWithEtag(req, payload, {
+      fingerprintSource,
+      cacheControl: 'private, no-cache',
     });
   } catch {
     return NextResponse.json(

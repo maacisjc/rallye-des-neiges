@@ -114,6 +114,7 @@ const globalForServer = globalThis as typeof globalThis & {
   __rallyeSessionSecret?: Buffer;
   __rallyeClaimedAdminHash?: string | null;
   __rallyeRateLimitMap?: Map<string, RateLimitEntry>;
+  __rallyeServiceSupabase?: { key: string; client: SupabaseClient };
 };
 
 export function evaluateScanGps(params: {
@@ -1392,7 +1393,19 @@ export function getServiceSupabase(): SupabaseClient {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (url && serviceKey) {
-    return createClient(url, serviceKey);
+    const cacheKey = `${url}::${serviceKey.slice(0, 12)}`;
+    if (globalForServer.__rallyeServiceSupabase?.key === cacheKey) {
+      return globalForServer.__rallyeServiceSupabase.client;
+    }
+    const client = createClient(url, serviceKey, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    });
+    globalForServer.__rallyeServiceSupabase = { key: cacheKey, client };
+    return client;
   }
   return createMockSupabaseClient();
 }

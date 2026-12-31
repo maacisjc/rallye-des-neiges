@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { jsonWithEtag } from '@/lib/http-cache';
 import { getServiceSupabase, hasValidAdminSessionCookie } from '@/lib/server-supabase';
 import type { GamePhase, GameSettings, LobbyResponse } from '@/lib/types';
 
@@ -149,8 +150,10 @@ export async function GET(req: Request) {
       isAdminPreview,
     };
 
-    return NextResponse.json(payload, {
-      headers: { 'Cache-Control': 'no-store' },
+    return jsonWithEtag(req, payload, {
+      // On exclut serverNow de l'empreinte ETag pour renvoyer 304 (0 octet) tant que les paramètres et équipes n'ont pas changé
+      fingerprintSource: { settings, teams: teamNames, isAdminPreview },
+      cacheControl: 'private, no-cache',
     });
   } catch {
     return NextResponse.json(

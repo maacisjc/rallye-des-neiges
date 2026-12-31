@@ -1,11 +1,10 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, Suspense } from 'react';
+import { memo, useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import dynamic from 'next/dynamic';
 import CseMirusLogo from '@/components/CseMirusLogo';
 import GameRules from '@/components/GameRules';
-import QrScannerModal from '@/components/QrScannerModal';
 import {
   AlertTriangleIcon,
   CheckCircleIcon,
@@ -26,11 +25,14 @@ import {
   WifiOffIcon,
   XIcon,
 } from '@/components/Icons';
-import { getBrowserSupabase } from '@/lib/client-supabase';
 import { formatDistance, getDistanceMeters } from '@/lib/distance';
 import { plural } from '@/lib/format';
 import { formatDurationFR, formatTimeShortFR } from '@/lib/san-sicario';
 import type { GameSettings, TeamStateResponse } from '@/lib/types';
+
+const QrScannerModal = dynamic(() => import('@/components/QrScannerModal'), {
+  ssr: false,
+});
 
 const SkiMap = dynamic(() => import('@/components/SkiMap'), {
   ssr: false,
@@ -116,7 +118,6 @@ function HomeContent() {
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [userPos, setUserPos] = useState<[number, number] | null>(null);
   const [userAlt, setUserAlt] = useState<number | null>(null);
-  const [liveNowMs, setLiveNowMs] = useState<number>(0);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncMsg, setSyncMsg] = useState<{ text: string; tone: 'success' | 'warning' } | null>(
     null
@@ -131,6 +132,10 @@ function HomeContent() {
 
   const lastStateJsonRef = useRef<string | null>(null);
   const lastTeamStepRef = useRef<{ id: string; step: number } | null>(null);
+  const teamStateEtagRef = useRef<string | null>(null);
+  const inFlightLoadRef = useRef<Promise<void> | null>(null);
+  const lastWakeReloadRef = useRef<number>(0);
+  const realtimeSubscribedRef = useRef(false);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const initializedCluesCollapseRef = useRef(false);
   const redirectingToLobbyRef = useRef(false);
@@ -168,115 +173,143 @@ function HomeContent() {
   );
 
   const loadTeamState = useCallback(
-    async (options?: { showSpinner?: boolean; notifyOnAdvance?: boolean }) => {
+    async (options?: { showSpinner?: boolean; notifyOnAdvance?: boolean; force?: boolean }) => {
+      if (inFlightLoadRef.current && !options?.showSpinner && !options?.force) {
+        return inFlightLoadRef.current;
+      }
+
       const showSpinner = options?.showSpinner ?? false;
       const notifyOnAdvance = options?.notifyOnAdvance ?? false;
+      const force = options?.force ?? false;
       if (showSpinner) setRefreshing(true);
 
-      try {
-        const res = await fetch('/api/team/state', {
-          cache: 'no-store',
-          signal: AbortSignal.timeout(8000),
-        });
-        if (!res.ok) {
-          if (res.status === 401 || res.status === 404) {
+      const task = (async () => {
+        try {
+          const headers: HeadersInit = {};
+          if (teamStateEtagRef.current && !showSpinner && !force) {
+            headers['If-None-Match'] = teamStateEtagRef.current;
+          }
+
+          const res = await fetch('/api/team/state', {
+            cache: 'no-store',
+            headers,
+            signal: AbortSignal.timeout(8000),
+          });
+
+          if (res.status === 304) {
+            setIsOfflineCached(false);
+            return;
+          }
+
+          if (!res.ok) {
+            if (res.status === 401 || res.status === 404) {
+              redirectingToLobbyRef.current = false;
+              setRedirectingToLobby(false);
+              setIsOfflineCached(false);
+              teamStateEtagRef.current = null;
+              lastStateJsonRef.current = null;
+              lastTeamStepRef.current = null;
+              clearCachedTeamState();
+              try {
+                localStorage.removeItem(ACTIVE_TEAM_STORAGE_KEY);
+              } catch {
+                // Ignore storage errors
+              }
+              setTeamState(null);
+            }
+            return;
+          }
+
+          const nextEtag = res.headers.get('etag');
+          if (nextEtag) teamStateEtagRef.current = nextEtag;
+
+          const data = (await res.json()) as TeamStateResponse;
+          setIsOfflineCached(false);
+          setLastSyncedAt(new Date().toISOString());
+          try {
+            localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, data.team.id);
+          } catch {
+            // Ignore storage errors
+          }
+
+          const mustWaitInLobby =
+            data.gameSettings?.is_started === false &&
+            !data.team.is_test &&
+            data.gameStatus !== 'finished';
+          if (mustWaitInLobby) {
+            clearCachedTeamState();
+            if (!redirectingToLobbyRef.current) {
+              redirectingToLobbyRef.current = true;
+              teamStateEtagRef.current = null;
+              lastStateJsonRef.current = null;
+              lastTeamStepRef.current = null;
+              setRedirectingToLobby(true);
+              window.location.replace('/lobby');
+            }
+            return;
+          }
+
+          writeCachedTeamState(data);
+
+          if (redirectingToLobbyRef.current) {
             redirectingToLobbyRef.current = false;
             setRedirectingToLobby(false);
-            setIsOfflineCached(false);
-            lastStateJsonRef.current = null;
-            lastTeamStepRef.current = null;
-            clearCachedTeamState();
-            try {
-              localStorage.removeItem(ACTIVE_TEAM_STORAGE_KEY);
-            } catch {
-              // Ignore storage errors
-            }
-            setTeamState(null);
           }
-          return;
-        }
 
-        const data = (await res.json()) as TeamStateResponse;
-        setIsOfflineCached(false);
-        setLastSyncedAt(new Date().toISOString());
-        try {
-          localStorage.setItem(ACTIVE_TEAM_STORAGE_KEY, data.team.id);
+          const nextJson = JSON.stringify(data);
+          if (nextJson === lastStateJsonRef.current) {
+            return;
+          }
+
+          const prev = lastTeamStepRef.current;
+          if (
+            notifyOnAdvance &&
+            prev &&
+            prev.id === data.team.id &&
+            data.team.current_step > prev.step
+          ) {
+            showTemporaryNotice(
+              `Étape ${data.team.current_step} validée par un coéquipier.`,
+              'success'
+            );
+          }
+
+          if (!initializedCluesCollapseRef.current && data.unlockedClues.length > 0) {
+            setCluesExpandedAll(data.unlockedClues.length <= 3);
+            initializedCluesCollapseRef.current = true;
+          }
+
+          lastStateJsonRef.current = nextJson;
+          lastTeamStepRef.current = { id: data.team.id, step: data.team.current_step };
+          setTeamState(data);
         } catch {
-          // Ignore storage errors
-        }
-
-        const mustWaitInLobby =
-          data.gameSettings?.is_started === false &&
-          !data.team.is_test &&
-          data.gameStatus !== 'finished';
-        if (mustWaitInLobby) {
-          clearCachedTeamState();
-          if (!redirectingToLobbyRef.current) {
-            redirectingToLobbyRef.current = true;
-            lastStateJsonRef.current = null;
-            lastTeamStepRef.current = null;
-            setRedirectingToLobby(true);
-            window.location.replace('/lobby');
-          }
-          return;
-        }
-
-        writeCachedTeamState(data);
-
-        if (redirectingToLobbyRef.current) {
-          redirectingToLobbyRef.current = false;
-          setRedirectingToLobby(false);
-        }
-
-        const nextJson = JSON.stringify(data);
-        if (nextJson === lastStateJsonRef.current) {
-          return;
-        }
-
-        const prev = lastTeamStepRef.current;
-        if (
-          notifyOnAdvance &&
-          prev &&
-          prev.id === data.team.id &&
-          data.team.current_step > prev.step
-        ) {
-          showTemporaryNotice(
-            `Étape ${data.team.current_step} validée par un coéquipier.`,
-            'success'
-          );
-        }
-
-        if (!initializedCluesCollapseRef.current && data.unlockedClues.length > 0) {
-          setCluesExpandedAll(data.unlockedClues.length <= 3);
-          initializedCluesCollapseRef.current = true;
-        }
-
-        lastStateJsonRef.current = nextJson;
-        lastTeamStepRef.current = { id: data.team.id, step: data.team.current_step };
-        setTeamState(data);
-      } catch {
-        // Hors-ligne / zone blanche : restaurer le dernier état mis en cache plutôt que renvoyer au login
-        if (!lastStateJsonRef.current) {
-          const cached = readCachedTeamState();
-          if (cached) {
-            if (!initializedCluesCollapseRef.current && cached.unlockedClues.length > 0) {
-              setCluesExpandedAll(cached.unlockedClues.length <= 3);
-              initializedCluesCollapseRef.current = true;
+          // Hors-ligne / zone blanche : restaurer le dernier état mis en cache plutôt que renvoyer au login
+          if (!lastStateJsonRef.current) {
+            const cached = readCachedTeamState();
+            if (cached) {
+              if (!initializedCluesCollapseRef.current && cached.unlockedClues.length > 0) {
+                setCluesExpandedAll(cached.unlockedClues.length <= 3);
+                initializedCluesCollapseRef.current = true;
+              }
+              lastStateJsonRef.current = JSON.stringify(cached);
+              lastTeamStepRef.current = { id: cached.team.id, step: cached.team.current_step };
+              setTeamState(cached);
+              setIsOfflineCached(true);
             }
-            lastStateJsonRef.current = JSON.stringify(cached);
-            lastTeamStepRef.current = { id: cached.team.id, step: cached.team.current_step };
-            setTeamState(cached);
+          } else {
             setIsOfflineCached(true);
           }
-        } else {
-          setIsOfflineCached(true);
+        } finally {
+          if (!redirectingToLobbyRef.current) {
+            setLoading(false);
+          }
+          if (showSpinner) setRefreshing(false);
+          inFlightLoadRef.current = null;
         }
-      } finally {
-        if (!redirectingToLobbyRef.current) {
-          setLoading(false);
-        }
-        if (showSpinner) setRefreshing(false);
-      }
+      })();
+
+      inFlightLoadRef.current = task;
+      return task;
     },
     [showTemporaryNotice]
   );
@@ -416,12 +449,17 @@ function HomeContent() {
 
     const onOnline = () => {
       void syncOfflineScans();
+      void loadTeamState({ notifyOnAdvance: Boolean(lastTeamStepRef.current) });
     };
     const onVisibleReload = () => {
-      if (!document.hidden) {
-        void syncOfflineScans();
-        void loadTeamState({ notifyOnAdvance: Boolean(lastTeamStepRef.current) });
-      }
+      if (document.hidden) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const now = Date.now();
+      // Évite la rafale focus + pageshow + visibilitychange au déverrouillage d'écran
+      if (now - lastWakeReloadRef.current < 4000) return;
+      lastWakeReloadRef.current = now;
+      void syncOfflineScans();
+      void loadTeamState({ notifyOnAdvance: Boolean(lastTeamStepRef.current) });
     };
 
     window.addEventListener('online', onOnline);
@@ -439,73 +477,151 @@ function HomeContent() {
     };
   }, [loadTeamState, syncOfflineScans]);
 
-  // Abonnement Realtime léger sur game_settings pour recevoir broadcast & fin de partie instantanément
+  // Abonnement Realtime léger (importé paresseusement après authentification) :
+  // applique directement les broadcasts/paramètres sans tempête de requêtes HTTP simultanées
   const activeTeamId = teamState?.team.id ?? null;
   const activeIsCompleted = teamState?.isCompleted ?? false;
   const activeGameStatus = teamState?.gameStatus ?? 'running';
 
   useEffect(() => {
     if (!activeTeamId) return;
-    const supabase = getBrowserSupabase();
-    if (!supabase) return;
+    let cancelled = false;
+    let cleanupChannel: (() => void) | null = null;
+    let jitterTimer: ReturnType<typeof setTimeout> | null = null;
+    realtimeSubscribedRef.current = false;
 
-    const channel = supabase
-      .channel('player-game-settings')
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'game_settings',
-          filter: 'id=eq.1',
-        },
-        () => {
-          void loadTeamState({ notifyOnAdvance: false });
-        }
-      )
-      .subscribe();
+    void import('@/lib/client-supabase')
+      .then(({ getBrowserSupabase }) => {
+        if (cancelled) return;
+        const supabase = getBrowserSupabase();
+        if (!supabase) return;
+
+        const channel = supabase
+          .channel('player-game-settings')
+          .on(
+            'postgres_changes',
+            {
+              event: '*',
+              schema: 'public',
+              table: 'game_settings',
+              filter: 'id=eq.1',
+            },
+            (payload) => {
+              const row = payload.new as Partial<GameSettings> | undefined;
+              if (!row) {
+                void loadTeamState({ notifyOnAdvance: false, force: true });
+                return;
+              }
+
+              let phaseTransitioned = false;
+              setTeamState((prev) => {
+                if (!prev) return prev;
+                const prevSettings = prev.gameSettings;
+                const nextPhase = row.phase ?? prevSettings?.phase;
+                const nextStarted =
+                  typeof row.is_started === 'boolean'
+                    ? row.is_started
+                    : (prevSettings?.is_started ?? true);
+
+                if (
+                  (prevSettings && prevSettings.phase !== nextPhase) ||
+                  (prevSettings && prevSettings.is_started !== nextStarted)
+                ) {
+                  phaseTransitioned = true;
+                }
+
+                const mergedSettings: GameSettings = {
+                  phase: nextPhase,
+                  planned_start_time:
+                    'planned_start_time' in row
+                      ? (row.planned_start_time ?? null)
+                      : (prevSettings?.planned_start_time ?? null),
+                  planned_end_time:
+                    'planned_end_time' in row
+                      ? (row.planned_end_time ?? null)
+                      : (prevSettings?.planned_end_time ?? null),
+                  is_started: nextStarted,
+                  registrations_open:
+                    typeof row.registrations_open === 'boolean'
+                      ? row.registrations_open
+                      : (prevSettings?.registrations_open ?? true),
+                  allow_reverse:
+                    typeof row.allow_reverse === 'boolean'
+                      ? row.allow_reverse
+                      : prevSettings?.allow_reverse,
+                  broadcast_message:
+                    'broadcast_message' in row
+                      ? (row.broadcast_message ?? null)
+                      : (prevSettings?.broadcast_message ?? null),
+                  broadcast_updated_at:
+                    'broadcast_updated_at' in row
+                      ? (row.broadcast_updated_at ?? null)
+                      : (prevSettings?.broadcast_updated_at ?? null),
+                  gps_penalty_minutes:
+                    typeof row.gps_penalty_minutes === 'number'
+                      ? row.gps_penalty_minutes
+                      : (prevSettings?.gps_penalty_minutes ?? 10),
+                  updated_at: row.updated_at ?? prevSettings?.updated_at ?? null,
+                };
+
+                const nextState: TeamStateResponse = {
+                  ...prev,
+                  gameStatus: nextPhase === 'finished' ? 'finished' : prev.gameStatus,
+                  gameSettings: mergedSettings,
+                };
+                writeCachedTeamState(nextState);
+                lastStateJsonRef.current = JSON.stringify(nextState);
+                return nextState;
+              });
+
+              if (phaseTransitioned) {
+                // Petit jitter aléatoire (0-800 ms) pour éviter un pic simultané sur le serveur
+                if (jitterTimer) clearTimeout(jitterTimer);
+                jitterTimer = setTimeout(() => {
+                  void loadTeamState({ notifyOnAdvance: false, force: true });
+                }, Math.floor(Math.random() * 800));
+              }
+            }
+          )
+          .subscribe((status) => {
+            realtimeSubscribedRef.current = status === 'SUBSCRIBED';
+          });
+
+        cleanupChannel = () => {
+          realtimeSubscribedRef.current = false;
+          void supabase.removeChannel(channel);
+        };
+      })
+      .catch(() => {
+        // Fallback polling uniquement
+      });
 
     return () => {
-      void supabase.removeChannel(channel);
+      cancelled = true;
+      if (jitterTimer) clearTimeout(jitterTimer);
+      cleanupChannel?.();
     };
   }, [activeTeamId, loadTeamState]);
 
-  // Synchronisation automatique silencieuse toutes les 15s
+  // Synchronisation automatique adaptative (30 s si Realtime actif, 15 s sinon, avec ETag 304)
   useEffect(() => {
     if (!activeTeamId || (activeIsCompleted && activeGameStatus === 'finished')) {
       return;
     }
 
+    let lastPollAt = Date.now();
     const intervalId = setInterval(() => {
-      if (!document.hidden) {
-        void loadTeamState({ notifyOnAdvance: true });
-      }
-    }, 15_000);
+      if (document.hidden) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      const targetInterval = realtimeSubscribedRef.current ? 30_000 : 15_000;
+      const now = Date.now();
+      if (now - lastPollAt < targetInterval) return;
+      lastPollAt = now;
+      void loadTeamState({ notifyOnAdvance: true });
+    }, 5_000);
 
     return () => clearInterval(intervalId);
   }, [activeTeamId, activeIsCompleted, activeGameStatus, loadTeamState]);
-
-  // Horloge locale 1s pour chrono en cours & compte à rebours avant heure limite
-  const activeIsArrivalValidated = Boolean(
-    teamState?.isArrivalValidated || teamState?.team.finished_at
-  );
-  useEffect(() => {
-    if (!activeTeamId || activeGameStatus !== 'running' || activeIsArrivalValidated) {
-      return;
-    }
-    const initTimer = setTimeout(() => {
-      setLiveNowMs(Date.now());
-    }, 0);
-    const intervalId = setInterval(() => {
-      if (!document.hidden) {
-        setLiveNowMs(Date.now());
-      }
-    }, 1000);
-    return () => {
-      clearTimeout(initTimer);
-      clearInterval(intervalId);
-    };
-  }, [activeTeamId, activeGameStatus, activeIsArrivalValidated]);
 
   useEffect(() => {
     return () => {
@@ -585,6 +701,7 @@ function HomeContent() {
       setShowLogoutConfirm(false);
     }
 
+    teamStateEtagRef.current = null;
     lastStateJsonRef.current = null;
     lastTeamStepRef.current = null;
     initializedCluesCollapseRef.current = false;
@@ -829,32 +946,6 @@ function HomeContent() {
     ? formatTimeShortFR(teamState.gameSettings.planned_end_time)
     : null;
 
-  const gameStartedMs = teamState.gameStartedAt
-    ? new Date(teamState.gameStartedAt).getTime()
-    : null;
-  const liveElapsedMs =
-    effectiveGameStatus === 'running' &&
-    !isArrivalValidated &&
-    gameStartedMs !== null &&
-    Number.isFinite(gameStartedMs) &&
-    liveNowMs > 0
-      ? Math.max(0, liveNowMs - gameStartedMs) + (team.penalty_minutes ?? 0) * 60_000
-      : null;
-
-  const plannedEndMs = teamState.gameSettings?.planned_end_time
-    ? new Date(teamState.gameSettings.planned_end_time).getTime()
-    : null;
-  const remainingToCutoffMs =
-    effectiveGameStatus === 'running' &&
-    !isArrivalValidated &&
-    plannedEndMs !== null &&
-    Number.isFinite(plannedEndMs) &&
-    liveNowMs > 0
-      ? plannedEndMs - liveNowMs
-      : null;
-  const isCutoffWarning =
-    remainingToCutoffMs !== null && remainingToCutoffMs <= 30 * 60_000;
-
   const distanceToTargetMeters =
     userPos && activeHasCoords
       ? getDistanceMeters(userPos[0], userPos[1], activeBeacon.latitude!, activeBeacon.longitude!)
@@ -924,15 +1015,14 @@ function HomeContent() {
                       ? `${String(team.current_step).padStart(2, '0')}/${String(team.total_steps).padStart(2, '0')}`
                       : 'PARCOURS EN ATTENTE'}
                   </span>
-                  {liveElapsedMs !== null && (
-                    <>
-                      <span aria-hidden="true">•</span>
-                      <span className="font-bold text-[#FF3B00]">
-                        {formatDurationFR(liveElapsedMs)}
-                        {(team.penalty_minutes ?? 0) > 0 ? ` (+${team.penalty_minutes}m)` : ''}
-                      </span>
-                    </>
-                  )}
+                  {effectiveGameStatus === 'running' &&
+                    !isArrivalValidated &&
+                    teamState.gameStartedAt && (
+                      <LiveRaceElapsed
+                        gameStartedAt={teamState.gameStartedAt}
+                        penaltyMinutes={team.penalty_minutes ?? 0}
+                      />
+                    )}
                   {plannedEndLabel && plannedEndLabel !== '—' && (
                     <>
                       <span aria-hidden="true">•</span>
@@ -997,7 +1087,7 @@ function HomeContent() {
                   return (
                     <span
                       key={idx}
-                      className={`h-2 flex-1 transition-all ${
+                      className={`h-2 flex-1 transition-colors ${
                         isDone
                           ? 'bg-[#0E0E0E]'
                           : isCurrent
@@ -1079,31 +1169,15 @@ function HomeContent() {
           </div>
         )}
 
-        {/* Alerte automatique 30 min avant l'heure limite (fermeture des pistes) */}
-        {isCutoffWarning && remainingToCutoffMs !== null && (
-          <div
-            role="alert"
-            className="bg-[#FFF1EC] border-2 border-[#FF3B00] rounded-sm p-3.5 flex items-start gap-2.5 text-sm font-bold text-[#0E0E0E] shadow-[3px_3px_0px_#0E0E0E]"
-          >
-            <ClockIcon size={18} className="shrink-0 mt-0.5 text-[#FF3B00]" />
-            <div className="leading-snug">
-              {remainingToCutoffMs > 0 ? (
-                <p className="tabular-nums">
-                  Fin du rallye dans{' '}
-                  <span className="text-[#FF3B00] font-black">
-                    {Math.max(1, Math.ceil(remainingToCutoffMs / 60_000))} min
-                  </span>{' '}
-                  ({plannedEndLabel}) — préparez votre retour avant la fermeture des pistes.
-                </p>
-              ) : (
-                <p>
-                  Heure limite dépassée ({plannedEndLabel}) — rejoignez le point d&apos;arrivée
-                  prudemment !
-                </p>
-              )}
-            </div>
-          </div>
-        )}
+        {/* Alerte automatique 30 min avant l'heure limite (composant isolé, check toutes les 15 s) */}
+        {effectiveGameStatus === 'running' &&
+          !isArrivalValidated &&
+          teamState.gameSettings?.planned_end_time && (
+            <CutoffWarningBanner
+              plannedEndTime={teamState.gameSettings.planned_end_time}
+              plannedEndLabel={plannedEndLabel}
+            />
+          )}
 
         {/* Écran récapitulatif de fin de course (Arrivée validée OU partie terminée) */}
         {showEndRecap && (
@@ -1252,139 +1326,138 @@ function HomeContent() {
           </div>
         )}
 
-        {/* ONGLET 1 : COURSE (Objectif épuré + Carte + Balises validées) */}
-        {activePlayerTab === 'course' && (
-          <div className="space-y-4">
-            {!showEndRecap && (
-              <section>
-                {!hasRoute ? (
-                  <div className="bg-white border-2 border-[#0E0E0E] rounded-sm p-5 shadow-[4px_4px_0px_#0E0E0E] flex items-start gap-3">
-                    <ClockIcon size={20} className="text-[#FF3B00] shrink-0 mt-0.5" />
-                    <div>
-                      <p className="text-sm font-black text-[#0E0E0E]">Parcours en attente</p>
-                      <p className="text-xs text-[#6B6A66] mt-0.5">
-                        L&apos;organisation n&apos;a pas encore attribué les parcours. Actualise dans
-                        quelques instants.
-                      </p>
-                    </div>
-                  </div>
-                ) : allCourseBeaconsDone ? (
-                  <div className="bg-[#0E0E0E] text-white border-2 border-[#0E0E0E] rounded-sm p-5 shadow-[4px_4px_0px_#FF3B00] space-y-2.5">
-                    <div className="flex items-center gap-2 text-[#FF3B00] font-black text-base uppercase tracking-tight">
-                      <FlagIcon size={20} />
-                      <span>Toutes vos balises sont validées !</span>
-                    </div>
-                    <p className="text-sm text-white/85 leading-relaxed">
-                      Ouvre tes <strong>Indices</strong> pour localiser le Fût et scanner la balise{' '}
-                      <strong>Arrivée</strong> afin d&apos;arrêter ton chrono.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => setActivePlayerTab('clues')}
-                      className="min-h-[44px] px-4 bg-[#FF3B00] hover:bg-[#D93200] text-white rounded-sm text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5 transition"
-                    >
-                      <TicketIcon size={15} />
-                      Ouvrir mes {plural(unlockedClues.length, 'indice')}
-                    </button>
-                  </div>
-                ) : activeBeacon ? (
-                  <div className="bg-white border-2 border-[#0E0E0E] rounded-sm overflow-hidden shadow-[4px_4px_0px_#0E0E0E]">
-                    <div className="bg-[#FF3B00] text-white px-4 py-2 flex items-center justify-between gap-2">
-                      <span className="text-xs font-mono font-bold uppercase tracking-widest tabular-nums">
-                        OBJECTIF // BALISE {String(team.current_step + 1).padStart(2, '0')} SUR{' '}
-                        {String(team.total_steps).padStart(2, '0')}
-                      </span>
-                      <span className="w-2 h-2 rounded-full bg-white shrink-0" aria-hidden="true" />
-                    </div>
-
-                    <div className="p-4 space-y-2.5">
-                      <p className="text-xl font-black tracking-tight text-[#0E0E0E] leading-tight">
-                        {activeBeacon.name}
-                      </p>
-
-                      {(distanceToTargetMeters !== null || targetAltitude !== null) && (
-                        <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">
-                          {distanceToTargetMeters !== null && (
-                            <span className="px-2 py-1 rounded-[2px] bg-[#0E0E0E] text-white font-bold">
-                              À {formatDistance(distanceToTargetMeters)}
-                            </span>
-                          )}
-                          {targetAltitude !== null && (
-                            <span className="px-2 py-1 rounded-[2px] bg-[#F6F5F2] border border-[#0E0E0E]/20 text-[#0E0E0E] font-bold">
-                              ALT {targetAltitude} m
-                              {altitudeDeltaMeters !== null && Math.abs(altitudeDeltaMeters) >= 15
-                                ? ` (${altitudeDeltaMeters > 0 ? '+' : ''}${altitudeDeltaMeters} m)`
-                                : ''}
-                            </span>
-                          )}
-                        </div>
-                      )}
-
-                      {!activeHasCoords && (
-                        <p className="text-xs font-semibold text-[#0E0E0E] bg-[#FFF1EC] border border-[#FF3B00] rounded-sm px-3 py-2">
-                          Coordonnées GPS en attente — scanne la puce NFC ou le QR Code sur place.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-                ) : null}
-              </section>
-            )}
-
-            {/* Carte Interactive */}
+        {/* ONGLET 1 : COURSE (gardé monté via CSS hidden pour ne jamais détruire Leaflet ni le GPS au changement d'onglet) */}
+        <div className={activePlayerTab === 'course' ? 'space-y-4' : 'hidden'}>
+          {!showEndRecap && (
             <section>
-              <SkiMap
-                activeBeacon={showEndRecap ? null : activeBeacon}
-                validatedBeacons={validatedBeacons}
-                onPositionChange={handleMapPositionChange}
-              />
-            </section>
+              {!hasRoute ? (
+                <div className="bg-white border-2 border-[#0E0E0E] rounded-sm p-5 shadow-[4px_4px_0px_#0E0E0E] flex items-start gap-3">
+                  <ClockIcon size={20} className="text-[#FF3B00] shrink-0 mt-0.5" />
+                  <div>
+                    <p className="text-sm font-black text-[#0E0E0E]">Parcours en attente</p>
+                    <p className="text-xs text-[#6B6A66] mt-0.5">
+                      L&apos;organisation n&apos;a pas encore attribué les parcours. Actualise dans
+                      quelques instants.
+                    </p>
+                  </div>
+                </div>
+              ) : allCourseBeaconsDone ? (
+                <div className="bg-[#0E0E0E] text-white border-2 border-[#0E0E0E] rounded-sm p-5 shadow-[4px_4px_0px_#FF3B00] space-y-2.5">
+                  <div className="flex items-center gap-2 text-[#FF3B00] font-black text-base uppercase tracking-tight">
+                    <FlagIcon size={20} />
+                    <span>Toutes vos balises sont validées !</span>
+                  </div>
+                  <p className="text-sm text-white/85 leading-relaxed">
+                    Ouvre tes <strong>Indices</strong> pour localiser le Fût et scanner la balise{' '}
+                    <strong>Arrivée</strong> afin d&apos;arrêter ton chrono.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setActivePlayerTab('clues')}
+                    className="min-h-[44px] px-4 bg-[#FF3B00] hover:bg-[#D93200] text-white rounded-sm text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5 transition"
+                  >
+                    <TicketIcon size={15} />
+                    Ouvrir mes {plural(unlockedClues.length, 'indice')}
+                  </button>
+                </div>
+              ) : activeBeacon ? (
+                <div className="bg-white border-2 border-[#0E0E0E] rounded-sm overflow-hidden shadow-[4px_4px_0px_#0E0E0E]">
+                  <div className="bg-[#FF3B00] text-white px-4 py-2 flex items-center justify-between gap-2">
+                    <span className="text-xs font-mono font-bold uppercase tracking-widest tabular-nums">
+                      OBJECTIF // BALISE {String(team.current_step + 1).padStart(2, '0')} SUR{' '}
+                      {String(team.total_steps).padStart(2, '0')}
+                    </span>
+                    <span className="w-2 h-2 rounded-full bg-white shrink-0" aria-hidden="true" />
+                  </div>
 
-            {/* Balises validées */}
-            {validatedBeacons.length > 0 && (
-              <section className="bg-white border border-[#0E0E0E]/20 rounded-sm overflow-hidden">
-                <div className="px-4 py-2.5 bg-[#F6F5F2] border-b border-[#0E0E0E]/15 flex items-center justify-between text-xs font-mono font-bold uppercase text-[#0E0E0E] tabular-nums">
-                  <span className="flex items-center gap-1.5">
-                    <CheckCircleIcon size={14} className="text-emerald-600" />
-                    BALISES VALIDÉES
-                  </span>
-                  <span>
-                    {String(validatedBeacons.length).padStart(2, '0')} /{' '}
-                    {String(team.total_steps).padStart(2, '0')}
-                  </span>
-                </div>
-                <div className="divide-y divide-[#0E0E0E]/10">
-                  {validatedBeacons.map((b) => (
-                    <div
-                      key={b.id}
-                      className="px-4 py-3 flex items-center justify-between gap-3 text-sm"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <span className="w-6 h-6 rounded-sm bg-[#0E0E0E] text-emerald-400 flex items-center justify-center shrink-0">
-                          <CheckIcon size={13} />
-                        </span>
-                        <span className="font-bold text-[#0E0E0E] truncate">
-                          <span className="font-mono text-[#FF3B00] tabular-nums mr-1.5">
-                            #{String(b.step_number).padStart(2, '0')}
+                  <div className="p-4 space-y-2.5">
+                    <p className="text-xl font-black tracking-tight text-[#0E0E0E] leading-tight">
+                      {activeBeacon.name}
+                    </p>
+
+                    {(distanceToTargetMeters !== null || targetAltitude !== null) && (
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">
+                        {distanceToTargetMeters !== null && (
+                          <span className="px-2 py-1 rounded-[2px] bg-[#0E0E0E] text-white font-bold">
+                            À {formatDistance(distanceToTargetMeters)}
                           </span>
-                          {b.name}
-                        </span>
+                        )}
+                        {targetAltitude !== null && (
+                          <span className="px-2 py-1 rounded-[2px] bg-[#F6F5F2] border border-[#0E0E0E]/20 text-[#0E0E0E] font-bold">
+                            ALT {targetAltitude} m
+                            {altitudeDeltaMeters !== null && Math.abs(altitudeDeltaMeters) >= 15
+                              ? ` (${altitudeDeltaMeters > 0 ? '+' : ''}${altitudeDeltaMeters} m)`
+                              : ''}
+                          </span>
+                        )}
                       </div>
-                      {b.scanned_at && (
-                        <span className="text-xs font-mono text-[#6B6A66] tabular-nums shrink-0">
-                          {new Date(b.scanned_at).toLocaleTimeString('fr-FR', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                        </span>
-                      )}
-                    </div>
-                  ))}
+                    )}
+
+                    {!activeHasCoords && (
+                      <p className="text-xs font-semibold text-[#0E0E0E] bg-[#FFF1EC] border border-[#FF3B00] rounded-sm px-3 py-2">
+                        Coordonnées GPS en attente — scanne la puce NFC ou le QR Code sur place.
+                      </p>
+                    )}
+                  </div>
                 </div>
-              </section>
-            )}
-          </div>
-        )}
+              ) : null}
+            </section>
+          )}
+
+          {/* Carte Interactive */}
+          <section>
+            <SkiMap
+              activeBeacon={showEndRecap ? null : activeBeacon}
+              validatedBeacons={validatedBeacons}
+              isVisible={activePlayerTab === 'course'}
+              onPositionChange={handleMapPositionChange}
+            />
+          </section>
+
+          {/* Balises validées */}
+          {validatedBeacons.length > 0 && (
+            <section className="bg-white border border-[#0E0E0E]/20 rounded-sm overflow-hidden">
+              <div className="px-4 py-2.5 bg-[#F6F5F2] border-b border-[#0E0E0E]/15 flex items-center justify-between text-xs font-mono font-bold uppercase text-[#0E0E0E] tabular-nums">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircleIcon size={14} className="text-emerald-600" />
+                  BALISES VALIDÉES
+                </span>
+                <span>
+                  {String(validatedBeacons.length).padStart(2, '0')} /{' '}
+                  {String(team.total_steps).padStart(2, '0')}
+                </span>
+              </div>
+              <div className="divide-y divide-[#0E0E0E]/10">
+                {validatedBeacons.map((b) => (
+                  <div
+                    key={b.id}
+                    className="px-4 py-3 flex items-center justify-between gap-3 text-sm"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="w-6 h-6 rounded-sm bg-[#0E0E0E] text-emerald-400 flex items-center justify-center shrink-0">
+                        <CheckIcon size={13} />
+                      </span>
+                      <span className="font-bold text-[#0E0E0E] truncate">
+                        <span className="font-mono text-[#FF3B00] tabular-nums mr-1.5">
+                          #{String(b.step_number).padStart(2, '0')}
+                        </span>
+                        {b.name}
+                      </span>
+                    </div>
+                    {b.scanned_at && (
+                      <span className="text-xs font-mono text-[#6B6A66] tabular-nums shrink-0">
+                        {new Date(b.scanned_at).toLocaleTimeString('fr-FR', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </div>
 
         {/* ONGLET 2 : CARNET D'INDICES */}
         {activePlayerTab === 'clues' && (
@@ -1528,11 +1601,13 @@ function HomeContent() {
         </div>
       )}
 
-      <QrScannerModal
-        open={showQrScanner}
-        onClose={handleCloseQrScanner}
-        onDetectedToken={handleDetectedQrToken}
-      />
+      {showQrScanner && (
+        <QrScannerModal
+          open={showQrScanner}
+          onClose={handleCloseQrScanner}
+          onDetectedToken={handleDetectedQrToken}
+        />
+      )}
 
       {showHelpModal && (
         <HelpModal
@@ -1548,7 +1623,7 @@ function HomeContent() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="logout-dialog-title"
-          className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/75 flex items-center justify-center p-4"
         >
           <div className="bg-white border-2 border-[#0E0E0E] rounded-sm max-w-sm w-full p-5 space-y-4 shadow-[5px_5px_0px_#0E0E0E]">
             <div className="space-y-1.5">
@@ -1585,6 +1660,102 @@ function HomeContent() {
   );
 }
 
+const LiveRaceElapsed = memo(function LiveRaceElapsed({
+  gameStartedAt,
+  penaltyMinutes,
+}: {
+  gameStartedAt: string;
+  penaltyMinutes: number;
+}) {
+  const [nowMs, setNowMs] = useState<number>(0);
+
+  useEffect(() => {
+    const initTimer = setTimeout(() => {
+      setNowMs(Date.now());
+    }, 0);
+    const intervalId = setInterval(() => {
+      if (!document.hidden) {
+        setNowMs(Date.now());
+      }
+    }, 1000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(intervalId);
+    };
+  }, []);
+
+  const gameStartedMs = new Date(gameStartedAt).getTime();
+  if (!Number.isFinite(gameStartedMs) || nowMs <= 0) return null;
+
+  const elapsedMs = Math.max(0, nowMs - gameStartedMs) + penaltyMinutes * 60_000;
+
+  return (
+    <>
+      <span aria-hidden="true">•</span>
+      <span className="font-bold text-[#FF3B00]">
+        {formatDurationFR(elapsedMs)}
+        {penaltyMinutes > 0 ? ` (+${penaltyMinutes}m)` : ''}
+      </span>
+    </>
+  );
+});
+
+const CutoffWarningBanner = memo(function CutoffWarningBanner({
+  plannedEndTime,
+  plannedEndLabel,
+}: {
+  plannedEndTime: string;
+  plannedEndLabel: string | null;
+}) {
+  const [nowMs, setNowMs] = useState<number>(0);
+
+  useEffect(() => {
+    const initTimer = setTimeout(() => {
+      setNowMs(Date.now());
+    }, 0);
+    const intervalId = setInterval(() => {
+      if (!document.hidden) {
+        setNowMs(Date.now());
+      }
+    }, 15_000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(intervalId);
+    };
+  }, []);
+
+  const plannedEndMs = new Date(plannedEndTime).getTime();
+  if (!Number.isFinite(plannedEndMs) || nowMs <= 0) return null;
+
+  const remainingToCutoffMs = plannedEndMs - nowMs;
+  if (remainingToCutoffMs > 30 * 60_000) return null;
+
+  return (
+    <div
+      role="alert"
+      className="bg-[#FFF1EC] border-2 border-[#FF3B00] rounded-sm p-3.5 flex items-start gap-2.5 text-sm font-bold text-[#0E0E0E] shadow-[3px_3px_0px_#0E0E0E]"
+    >
+      <ClockIcon size={18} className="shrink-0 mt-0.5 text-[#FF3B00]" />
+      <div className="leading-snug">
+        {remainingToCutoffMs > 0 ? (
+          <p className="tabular-nums">
+            Fin du rallye dans{' '}
+            <span className="text-[#FF3B00] font-black">
+              {Math.max(1, Math.ceil(remainingToCutoffMs / 60_000))} min
+            </span>{' '}
+            ({plannedEndLabel}) — préparez votre retour avant la fermeture des pistes.
+          </p>
+        ) : (
+          <p>
+            Heure limite dépassée ({plannedEndLabel}) — rejoignez le point d&apos;arrivée
+            prudemment !
+          </p>
+        )}
+      </div>
+    </div>
+  );
+});
+
 function HelpModal({
   onClose,
   plannedEndTime,
@@ -1599,7 +1770,7 @@ function HelpModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="help-dialog-title"
-      className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] bg-black/75 flex items-center justify-center p-4"
     >
       <div className="bg-white border-2 border-[#0E0E0E] rounded-sm max-w-md w-full max-h-[88dvh] flex flex-col p-5 gap-4 shadow-[5px_5px_0px_#0E0E0E] text-[#0E0E0E]">
         <div className="flex items-start justify-between gap-3 shrink-0">
