@@ -11,6 +11,10 @@ type BeaconRow = {
   token: string;
   latitude: number | null;
   longitude: number | null;
+  altitude?: number | null;
+  loop_order?: number | null;
+  is_start_point?: boolean;
+  is_arrival?: boolean;
   created_at: string;
 };
 
@@ -18,6 +22,7 @@ type ClueRow = {
   id: string;
   step_number: number;
   content: string;
+  category?: 'detail' | 'zone';
   created_at: string;
 };
 
@@ -28,6 +33,7 @@ type TeamRow = {
   current_step: number;
   beacon_order: string[];
   is_test: boolean;
+  finished_at?: string | null;
   created_at: string;
 };
 
@@ -42,9 +48,15 @@ type GameStateRow = {
 
 type GameSettingsRow = {
   id: number;
+  phase?: 'preparation' | 'lobby' | 'running' | 'finished';
   planned_start_time: string | null;
+  planned_end_time?: string | null;
   is_started: boolean;
   registrations_open: boolean;
+  allow_reverse?: boolean;
+  broadcast_message?: string | null;
+  broadcast_updated_at?: string | null;
+  gps_penalty_minutes?: number;
   updated_at: string;
 };
 
@@ -53,6 +65,7 @@ type ScanRow = {
   team_id: string;
   beacon_id: string | null;
   step_number: number | null;
+  is_arrival_scan?: boolean;
   validated_by_admin: boolean;
   admin_note: string | null;
   scanned_at: string;
@@ -62,6 +75,8 @@ type ScanRow = {
   distance_meters: number | null;
   gps_alert: boolean;
   gps_alert_reason: string | null;
+  gps_alert_confirmed?: boolean;
+  penalty_minutes?: number;
   client_id?: string | null;
   server_received_at?: string;
 };
@@ -986,6 +1001,153 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       data: { status: 200, success: true },
       error: null,
     });
+  }
+
+  if (fnName === 'set_game_phase') {
+    const p = String(params.p_phase || '');
+    if (p !== 'preparation' && p !== 'lobby' && p !== 'running' && p !== 'finished') {
+      return Promise.resolve({ data: { status: 400, error: 'Phase invalide.' }, error: null });
+    }
+    const nowIso = new Date().toISOString();
+    const isStarted = p === 'running';
+    const regOpen = p === 'lobby';
+    const status = p === 'running' ? 'running' : p === 'finished' ? 'finished' : 'waiting';
+    if (!db.game_settings[0]) {
+      db.game_settings.push({
+        id: 1,
+        phase: p,
+        planned_start_time: null,
+        planned_end_time: null,
+        is_started: isStarted,
+        registrations_open: regOpen,
+        allow_reverse: true,
+        broadcast_message: null,
+        broadcast_updated_at: null,
+        gps_penalty_minutes: 10,
+        updated_at: nowIso,
+      });
+    } else {
+      db.game_settings[0].phase = p;
+      db.game_settings[0].is_started = isStarted;
+      db.game_settings[0].registrations_open = regOpen;
+      db.game_settings[0].updated_at = nowIso;
+    }
+    db.game_state[0] = {
+      id: 1,
+      status,
+      is_frozen: status !== 'running',
+      is_final_unlocked: status === 'finished',
+      started_at:
+        status === 'running'
+          ? db.game_state[0]?.started_at ?? nowIso
+          : status === 'waiting'
+            ? null
+            : db.game_state[0]?.started_at ?? null,
+      updated_at: nowIso,
+    };
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        gameState: { status, started_at: db.game_state[0].started_at, updated_at: nowIso },
+        gameSettings: db.game_settings[0],
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'skip_current_beacon') {
+    const teamId = String(params.p_team_id || '');
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({ data: { status: 404, error: 'Équipe introuvable.' }, error: null });
+    }
+    if (team.finished_at) {
+      return Promise.resolve({ data: { status: 409, error: 'Arrivée déjà validée.' }, error: null });
+    }
+    if (team.beacon_order.length - team.current_step < 2) {
+      return Promise.resolve({
+        data: { status: 409, error: 'Impossible de déplacer la dernière balise restante.' },
+        error: null,
+      });
+    }
+    const skippedId = team.beacon_order[team.current_step];
+    const nextOrder = [
+      ...team.beacon_order.slice(0, team.current_step),
+      ...team.beacon_order.slice(team.current_step + 1),
+      skippedId,
+    ];
+    team.beacon_order = nextOrder;
+    const skippedName = db.beacons.find((b) => b.id === skippedId)?.name ?? 'Balise';
+    const nextName = db.beacons.find((b) => b.id === nextOrder[team.current_step])?.name ?? 'Balise';
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        teamId: team.id,
+        teamName: team.name,
+        skippedBeaconName: skippedName,
+        nextBeaconName: nextName,
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'confirm_gps_alert') {
+    const scanId = String(params.p_scan_id || '');
+    const scan = db.scans.find((s) => s.id === scanId);
+    if (!scan) {
+      return Promise.resolve({ data: { status: 404, error: 'Scan introuvable.' }, error: null });
+    }
+    const confirmed = Boolean(params.p_confirmed);
+    const defaultPen = db.game_settings[0]?.gps_penalty_minutes ?? 10;
+    const applied = confirmed
+      ? typeof params.p_penalty_minutes === 'number'
+        ? params.p_penalty_minutes
+        : defaultPen
+      : 0;
+    scan.gps_alert_confirmed = confirmed;
+    scan.penalty_minutes = applied;
+    const total = db.scans
+      .filter((s) => s.team_id === scan.team_id && s.gps_alert_confirmed)
+      .reduce((acc, s) => acc + (s.penalty_minutes ?? 0), 0);
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        scanId: scan.id,
+        teamId: scan.team_id,
+        confirmed,
+        penaltyMinutes: applied,
+        teamTotalPenaltyMinutes: total,
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'reorder_beacon_loop') {
+    const a = db.beacons.find((b) => b.id === params.p_beacon_a);
+    const b = db.beacons.find((x) => x.id === params.p_beacon_b);
+    if (!a || !b) {
+      return Promise.resolve({ data: { status: 404, error: 'Balise introuvable.' }, error: null });
+    }
+    const tmp = a.loop_order ?? 0;
+    a.loop_order = b.loop_order ?? 0;
+    b.loop_order = tmp;
+    return Promise.resolve({ data: { status: 200, success: true }, error: null });
+  }
+
+  if (fnName === 'delete_clue_cleanly') {
+    const clueId = String(params.p_clue_id || '');
+    const before = db.clues.length;
+    db.clues = db.clues
+      .filter((c) => c.id !== clueId)
+      .sort((a, b) => a.step_number - b.step_number)
+      .map((c, idx) => ({ ...c, step_number: idx + 1 }));
+    if (db.clues.length === before) {
+      return Promise.resolve({ data: { status: 404, error: 'Indice introuvable.' }, error: null });
+    }
+    return Promise.resolve({ data: { status: 200, success: true }, error: null });
   }
 
   if (fnName === 'set_game_settings') {

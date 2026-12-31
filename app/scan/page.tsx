@@ -12,17 +12,22 @@ import {
   MapPinIcon,
   RefreshIcon,
   TicketIcon,
+  TrophyIcon,
   WifiOffIcon,
 } from '@/components/Icons';
 import { plural } from '@/lib/format';
-import type { PublicBeacon } from '@/lib/types';
+import { formatTimeShortFR } from '@/lib/san-sicario';
+import type { ClueCategory, PublicBeacon } from '@/lib/types';
 
 type ScanSuccessData = {
+  isArrival?: boolean;
   stepNumber: number;
   totalSteps: number;
   beaconName: string;
   clue: string | null;
+  clueCategory?: ClueCategory | null;
   nextBeacon: PublicBeacon | null;
+  finishedAt?: string | null;
   isCompleted: boolean;
 };
 
@@ -328,8 +333,13 @@ function ScanProcessor() {
         navigator.vibrate([80, 40, 140]);
       }
       setStatus('success');
-      setMessage(`Étape ${data.stepNumber} sur ${data.totalSteps} — ${data.beaconName}`);
-      setResult(data as ScanSuccessData);
+      const typedData = data as ScanSuccessData;
+      setMessage(
+        typedData.isArrival
+          ? `Fût trouvé (${typedData.beaconName}) — votre chrono est arrêté !`
+          : `Étape ${typedData.stepNumber} sur ${typedData.totalSteps} — ${typedData.beaconName}`
+      );
+      setResult(typedData);
     } catch {
       saveOfflineScan(token, activeTeamId, clientId, geo);
       setStatus('offline');
@@ -397,7 +407,11 @@ function ScanProcessor() {
           )}
           {status === 'success' && (
             <div className="animate-scan-pop w-16 h-16 rounded-full bg-emerald-600 text-white shadow-sm flex items-center justify-center">
-              <CheckIcon size={32} strokeWidth={3} />
+              {result?.isArrival ? (
+                <TrophyIcon size={32} />
+              ) : (
+                <CheckIcon size={32} strokeWidth={3} />
+              )}
             </div>
           )}
           {status === 'already_validated' && (
@@ -435,7 +449,8 @@ function ScanProcessor() {
           <h1 className="text-xl font-extrabold text-slate-900">
             {status === 'validating' && 'Validation en cours'}
             {status === 'auth_required' && 'Connexion requise'}
-            {status === 'success' && 'Balise validée'}
+            {status === 'success' &&
+              (result?.isArrival ? 'Arrivée validée !' : 'Balise validée')}
             {status === 'already_validated' && 'Balise déjà validée'}
             {status === 'offline' && 'Scan enregistré hors-ligne'}
             {status === 'error' &&
@@ -453,57 +468,77 @@ function ScanProcessor() {
 
         {status === 'success' && result && (
           <div className="space-y-3 text-left">
-            {result.clue ? (
-              <div className="animate-ticket-reveal bg-slate-50 border border-slate-200 border-l-4 border-l-orange-600 rounded-2xl p-4 space-y-1.5">
-                <p className="text-xs uppercase tracking-wider text-orange-600 font-extrabold flex items-center gap-1.5 tabular-nums">
-                  <TicketIcon size={14} />
-                  INDICE #{String(result.stepNumber).padStart(2, '0')} débloqué
-                </p>
-                <p className="text-sm sm:text-base text-slate-900 font-medium leading-relaxed">
-                  {result.clue}
-                </p>
-              </div>
-            ) : (
-              <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-sm text-slate-600 tabular-nums">
-                Aucun texte d&apos;indice configuré pour l&apos;étape {result.stepNumber}.
-              </div>
-            )}
-
-            {result.isCompleted ? (
-              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1">
+            {result.isArrival ? (
+              <div className="animate-ticket-reveal bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1.5">
                 <p className="text-xs uppercase tracking-wider text-emerald-800 font-extrabold flex items-center gap-1.5">
-                  <FlagIcon size={14} />
-                  Dernière balise validée
+                  <TrophyIcon size={15} />
+                  Chasse au Fût terminée
                 </p>
-                <p className="text-sm font-medium text-emerald-900 tabular-nums">
-                  Bravo, vous avez terminé les {plural(result.totalSteps, 'étape')} de votre
-                  parcours.
+                <p className="text-sm text-emerald-950 font-medium leading-relaxed tabular-nums">
+                  Arrivée enregistrée
+                  {result.finishedAt ? ` à ${formatTimeShortFR(result.finishedAt)}` : ''} avec{' '}
+                  {result.stepNumber} / {result.totalSteps} balises validées.
                 </p>
               </div>
             ) : (
-              result.nextBeacon && (
-                <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 space-y-1.5">
-                  <p className="text-xs uppercase tracking-wider text-blue-800 font-extrabold flex items-center gap-1.5 tabular-nums">
-                    <CompassIcon size={14} />
-                    Prochaine balise ({result.stepNumber + 1} sur {result.totalSteps})
-                  </p>
-                  <p className="text-base font-extrabold text-slate-900">
-                    {result.nextBeacon.name}
-                  </p>
-                  {typeof result.nextBeacon.latitude === 'number' &&
-                  typeof result.nextBeacon.longitude === 'number' ? (
-                    <p className="text-xs font-mono text-slate-600 tabular-nums flex items-center gap-1">
-                      <MapPinIcon size={13} />
-                      {result.nextBeacon.latitude.toFixed(5)},{' '}
-                      {result.nextBeacon.longitude.toFixed(5)}
+              <>
+                {result.clue ? (
+                  <div className="animate-ticket-reveal bg-slate-50 border border-slate-200 border-l-4 border-l-orange-600 rounded-2xl p-4 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs uppercase tracking-wider text-orange-600 font-extrabold flex items-center gap-1.5 tabular-nums">
+                        <TicketIcon size={14} />
+                        INDICE #{String(result.stepNumber).padStart(2, '0')} débloqué
+                      </p>
+                      {result.clueCategory && (
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                            result.clueCategory === 'zone'
+                              ? 'bg-purple-50 text-purple-700 border-purple-200'
+                              : 'bg-slate-100 text-slate-700 border-slate-200'
+                          }`}
+                        >
+                          {result.clueCategory === 'zone' ? 'Zone' : 'Détail'}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-sm sm:text-base text-slate-900 font-medium leading-relaxed">
+                      {result.clue}
                     </p>
-                  ) : (
-                    <p className="text-xs font-medium text-amber-800">
-                      Coordonnées GPS en attente
+                  </div>
+                ) : (
+                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-sm text-slate-600 tabular-nums">
+                    Aucun texte d&apos;indice configuré pour l&apos;étape {result.stepNumber}.
+                  </div>
+                )}
+
+                {result.isCompleted ? (
+                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1">
+                    <p className="text-xs uppercase tracking-wider text-emerald-800 font-extrabold flex items-center gap-1.5">
+                      <FlagIcon size={14} />
+                      Toutes les balises de parcours validées
                     </p>
-                  )}
-                </div>
-              )
+                    <p className="text-sm font-medium text-emerald-900 tabular-nums">
+                      Utilisez tous vos indices pour localiser le Fût et scanner la balise
+                      Arrivée afin d&apos;arrêter votre chrono !
+                    </p>
+                  </div>
+                ) : (
+                  result.nextBeacon && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 space-y-1.5">
+                      <p className="text-xs uppercase tracking-wider text-blue-800 font-extrabold flex items-center gap-1.5 tabular-nums">
+                        <CompassIcon size={14} />
+                        Prochaine balise ({result.stepNumber + 1} sur {result.totalSteps})
+                      </p>
+                      <p className="text-base font-extrabold text-slate-900">
+                        {result.nextBeacon.name}
+                      </p>
+                      <p className="text-xs font-medium text-blue-800/80">
+                        Sa position précise est déjà prête sur ta carte.
+                      </p>
+                    </div>
+                  )
+                )}
+              </>
             )}
           </div>
         )}
@@ -535,7 +570,9 @@ function ScanProcessor() {
               className="w-full min-h-[52px] px-4 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-base shadow-sm transition active:scale-[0.99] flex items-center justify-center gap-2"
             >
               <MapPinIcon size={18} />
-              Retour au jeu
+              {status === 'success' && result && !result.isArrival && result.nextBeacon
+                ? 'Voir sur la carte'
+                : 'Retour au jeu'}
             </button>
           )}
         </div>

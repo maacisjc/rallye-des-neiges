@@ -1,31 +1,57 @@
 import { NextResponse } from 'next/server';
-import { getServiceSupabase } from '@/lib/server-supabase';
-import type { GameSettings, LobbyResponse } from '@/lib/types';
+import { getServiceSupabase, hasValidAdminSessionCookie } from '@/lib/server-supabase';
+import type { GamePhase, GameSettings, LobbyResponse } from '@/lib/types';
 
 function normalizeSettings(
   row: {
+    phase?: string | null;
     planned_start_time?: string | null;
+    planned_end_time?: string | null;
     is_started?: boolean | null;
     registrations_open?: boolean | null;
+    allow_reverse?: boolean | null;
+    broadcast_message?: string | null;
+    broadcast_updated_at?: string | null;
+    gps_penalty_minutes?: number | null;
     updated_at?: string | null;
   } | null
 ): GameSettings {
+  const phase =
+    row?.phase === 'preparation' ||
+    row?.phase === 'lobby' ||
+    row?.phase === 'running' ||
+    row?.phase === 'finished'
+      ? (row.phase as GamePhase)
+      : row?.is_started
+        ? 'running'
+        : row?.registrations_open === false
+          ? 'preparation'
+          : 'lobby';
+
   return {
+    phase,
     planned_start_time: row?.planned_start_time ?? null,
+    planned_end_time: row?.planned_end_time ?? null,
     is_started: Boolean(row?.is_started),
     registrations_open: row?.registrations_open !== false,
+    allow_reverse: row?.allow_reverse !== false,
+    broadcast_message: row?.broadcast_message ?? null,
+    broadcast_updated_at: row?.broadcast_updated_at ?? null,
+    gps_penalty_minutes:
+      typeof row?.gps_penalty_minutes === 'number' ? row.gps_penalty_minutes : 10,
     updated_at: row?.updated_at ?? null,
   };
 }
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
     const supabase = getServiceSupabase();
+    const isAdminPreview = hasValidAdminSessionCookie(req);
 
     const [settingsRes, nonTestTeamsRes] = await Promise.all([
       supabase
         .from('game_settings')
-        .select('planned_start_time, is_started, registrations_open, updated_at')
+        .select('*')
         .eq('id', 1)
         .maybeSingle(),
       supabase
@@ -36,18 +62,30 @@ export async function GET() {
     ]);
 
     let settings: GameSettings = {
+      phase: 'lobby',
       planned_start_time: null,
+      planned_end_time: null,
       is_started: false,
       registrations_open: true,
+      allow_reverse: true,
+      broadcast_message: null,
+      broadcast_updated_at: null,
+      gps_penalty_minutes: 10,
       updated_at: null,
     };
 
     if (!settingsRes.error && settingsRes.data) {
       settings = normalizeSettings(
         settingsRes.data as {
+          phase?: string | null;
           planned_start_time?: string | null;
+          planned_end_time?: string | null;
           is_started?: boolean | null;
           registrations_open?: boolean | null;
+          allow_reverse?: boolean | null;
+          broadcast_message?: string | null;
+          broadcast_updated_at?: string | null;
+          gps_penalty_minutes?: number | null;
           updated_at?: string | null;
         }
       );
@@ -62,10 +100,18 @@ export async function GET() {
         .eq('id', 1)
         .maybeSingle();
       const s = stateRow as { status?: string; is_frozen?: boolean; updated_at?: string } | null;
+      const isStarted =
+        s?.status === 'running' || (s?.status === undefined && s?.is_frozen === false);
       settings = {
+        phase: s?.status === 'finished' ? 'finished' : isStarted ? 'running' : 'lobby',
         planned_start_time: null,
-        is_started: s?.status === 'running' || (s?.status === undefined && s?.is_frozen === false),
+        planned_end_time: null,
+        is_started: isStarted,
         registrations_open: true,
+        allow_reverse: true,
+        broadcast_message: null,
+        broadcast_updated_at: null,
+        gps_penalty_minutes: 10,
         updated_at: s?.updated_at ?? null,
       };
     }
@@ -100,6 +146,7 @@ export async function GET() {
       settings,
       teams: teamNames,
       serverNow: new Date().toISOString(),
+      isAdminPreview,
     };
 
     return NextResponse.json(payload, {

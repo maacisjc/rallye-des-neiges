@@ -44,7 +44,7 @@ const SAN_SICARIO_CENTER: [number, number] = [44.958, 6.803];
 interface SkiMapProps {
   activeBeacon: PublicBeacon | null;
   validatedBeacons: ValidatedBeacon[];
-  onPositionChange?: (pos: [number, number] | null) => void;
+  onPositionChange?: (pos: [number, number] | null, altitude?: number | null) => void;
 }
 
 function hasCoords<T extends PublicBeacon>(
@@ -255,9 +255,13 @@ export default function SkiMap({
     const watchId = navigator.geolocation.watchPosition(
       (pos) => {
         const coords: [number, number] = [pos.coords.latitude, pos.coords.longitude];
+        const alt =
+          typeof pos.coords.altitude === 'number' && Number.isFinite(pos.coords.altitude)
+            ? Math.round(pos.coords.altitude)
+            : null;
         setUserPos(coords);
         setGpsError(null);
-        onPositionChange?.(coords);
+        onPositionChange?.(coords, alt);
       },
       (err) => {
         if (err.code === err.PERMISSION_DENIED) {

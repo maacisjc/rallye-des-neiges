@@ -59,27 +59,39 @@ export async function GET(
   try {
     const supabase = getServiceSupabase();
 
-    // 1. Chemin principal : RPC PostgreSQL SECURITY DEFINER unique + statut global léger
-    const [{ data: rpcData, error: rpcErr }, gameStateRes] = await Promise.all([
+    // 1. Chemin principal : RPC PostgreSQL SECURITY DEFINER unique + statut global + défaut pénalité GPS
+    const [{ data: rpcData, error: rpcErr }, gameStateRes, gameSettingsRes] = await Promise.all([
       supabase.rpc('get_admin_team_detail', {
         p_team_id: teamId,
       }),
       supabase
         .from('game_state')
-        .select('status, is_frozen, is_final_unlocked')
+        .select('status, is_frozen, is_final_unlocked, started_at')
+        .eq('id', 1)
+        .maybeSingle(),
+      supabase
+        .from('game_settings')
+        .select('gps_penalty_minutes')
         .eq('id', 1)
         .maybeSingle(),
     ]);
 
-    const gameStatus = gameStateRes.error
-      ? undefined
-      : resolveGameStatus(
-          gameStateRes.data as {
-            status?: string | null;
-            is_frozen?: boolean | null;
-            is_final_unlocked?: boolean | null;
-          } | null
-        );
+    const gameStateRow = gameStateRes.error
+      ? null
+      : (gameStateRes.data as {
+          status?: string | null;
+          is_frozen?: boolean | null;
+          is_final_unlocked?: boolean | null;
+          started_at?: string | null;
+        } | null);
+
+    const gameStatus = resolveGameStatus(gameStateRow);
+    const gpsPenaltyDefault =
+      !gameSettingsRes.error &&
+      typeof (gameSettingsRes.data as { gps_penalty_minutes?: number } | null)
+        ?.gps_penalty_minutes === 'number'
+        ? (gameSettingsRes.data as { gps_penalty_minutes: number }).gps_penalty_minutes
+        : 10;
 
     if (!rpcErr && rpcData) {
       const result = rpcData as TeamDetailRpcResult;
@@ -104,6 +116,7 @@ export async function GET(
         scans: result.scans ?? [],
         unlockedClues: result.unlockedClues ?? [],
         gameStatus,
+        gpsPenaltyDefault,
       });
     }
 
@@ -270,6 +283,7 @@ export async function GET(
       scans,
       unlockedClues,
       gameStatus,
+      gpsPenaltyDefault,
     };
 
     return NextResponse.json(payload);

@@ -138,7 +138,7 @@ Lorsque les identifiants Supabase ne sont pas configurés, l'accès serveur util
 
 1. Créez un projet Supabase et récupérez son URL ainsi que sa clé `service_role`.
 2. Renseignez `NEXT_PUBLIC_SUPABASE_URL` et `SUPABASE_SERVICE_ROLE_KEY` dans `.env.local` pour le développement local ou dans les variables d'environnement du service de déploiement.
-3. Pour une **nouvelle base**, exécutez [supabase/schema.sql](./supabase/schema.sql) puis appliquez dans l'ordre chronologique les migrations de [supabase/migrations/](./supabase/migrations/) (`20261223_hardening.sql`, `20261226_lobby_rls.sql`, `20261229_audit_fixes.sql`, `20261229_qa_sql_fixes.sql`).
+3. Pour une **nouvelle base**, exécutez [supabase/schema.sql](./supabase/schema.sql) puis appliquez dans l'ordre chronologique les migrations de [supabase/migrations/](./supabase/migrations/) (`20261223_hardening.sql`, `20261226_lobby_rls.sql`, `20261229_audit_fixes.sql`, `20261229_qa_sql_fixes.sql`, `20261231_game_design_v2.sql`).
 4. Sur une **base déjà en place**, ne ré-exécutez **pas** `supabase/schema.sql` (qui écraserait les RPC plus récentes) : appliquez uniquement les nouvelles migrations éventuelles, et gérez toute la préparation directement depuis `/admin`.
 5. Connectez-vous à `/admin`, créez les balises et les indices, puis configurez les équipes, les parcours et le lancement depuis l'interface.
 

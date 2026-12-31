@@ -2,14 +2,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Image from 'next/image';
+import Link from 'next/link';
+import GameRules from '@/components/GameRules';
 import {
+  ArrowLeftIcon,
   ClockIcon,
-  CompassIcon,
+  EyeIcon,
   LogOutIcon,
-  QrCodeIcon,
+  MegaphoneIcon,
   RefreshIcon,
   UsersIcon,
-  WifiOffIcon,
 } from '@/components/Icons';
 import { getBrowserSupabase } from '@/lib/client-supabase';
 import { plural } from '@/lib/format';
@@ -28,10 +30,15 @@ export default function LobbyClient() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [teamName, setTeamName] = useState<string>('');
+  const [isAdminPreview, setIsAdminPreview] = useState(false);
   const [settings, setSettings] = useState<GameSettings>({
+    phase: 'lobby',
     planned_start_time: null,
+    planned_end_time: null,
     is_started: false,
     registrations_open: true,
+    broadcast_message: null,
+    gps_penalty_minutes: 10,
     updated_at: null,
   });
   const [teams, setTeams] = useState<string[]>([]);
@@ -42,8 +49,10 @@ export default function LobbyClient() {
   const [redirectingToGame, setRedirectingToGame] = useState(false);
 
   const redirectedRef = useRef(false);
+  const isAdminPreviewRef = useRef(false);
 
   const goToGame = useCallback(() => {
+    if (isAdminPreviewRef.current) return;
     if (redirectedRef.current) return;
     redirectedRef.current = true;
     setRedirectingToGame(true);
@@ -56,18 +65,48 @@ export default function LobbyClient() {
       if (manual) setRefreshing(true);
 
       try {
+        const previewRequested =
+          typeof window !== 'undefined' &&
+          new URLSearchParams(window.location.search).get('preview') === '1';
+
         const [teamRes, lobbyRes] = await Promise.all([
-          fetch('/api/team/state', {
-            cache: 'no-store',
-            signal: AbortSignal.timeout(8000),
-          }),
+          previewRequested
+            ? Promise.resolve(null)
+            : fetch('/api/team/state', {
+                cache: 'no-store',
+                signal: AbortSignal.timeout(8000),
+              }),
           fetch('/api/lobby', {
             cache: 'no-store',
             signal: AbortSignal.timeout(8000),
           }),
         ]);
 
-        if (teamRes.status === 401 || teamRes.status === 404) {
+        let lobbyData: LobbyResponse | null = null;
+        if (lobbyRes.ok) {
+          lobbyData = (await lobbyRes.json()) as LobbyResponse;
+          const serverTime = new Date(lobbyData.serverNow).getTime();
+          if (Number.isFinite(serverTime)) {
+            const clientNow = Date.now();
+            setServerOffsetMs(serverTime - clientNow);
+            setNowMs(clientNow);
+          }
+          setSettings(lobbyData.settings);
+          setTeams(Array.isArray(lobbyData.teams) ? lobbyData.teams : []);
+        }
+
+        // Mode aperçu organisateur en lecture seule (ne redirige jamais vers / ni vers la course)
+        if (
+          lobbyData?.isAdminPreview &&
+          (previewRequested || !teamRes || teamRes.status === 401 || teamRes.status === 404)
+        ) {
+          isAdminPreviewRef.current = true;
+          setIsAdminPreview(true);
+          setTeamName('');
+          return;
+        }
+
+        if (!teamRes || teamRes.status === 401 || teamRes.status === 404) {
           window.location.replace('/');
           return;
         }
@@ -91,21 +130,9 @@ export default function LobbyClient() {
           }
         }
 
-        if (lobbyRes.ok) {
-          const lobbyData = (await lobbyRes.json()) as LobbyResponse;
-          const serverTime = new Date(lobbyData.serverNow).getTime();
-          if (Number.isFinite(serverTime)) {
-            const clientNow = Date.now();
-            setServerOffsetMs(serverTime - clientNow);
-            setNowMs(clientNow);
-          }
-          setSettings(lobbyData.settings);
-          setTeams(Array.isArray(lobbyData.teams) ? lobbyData.teams : []);
-
-          if (lobbyData.settings.is_started) {
-            goToGame();
-            return;
-          }
+        if (lobbyData?.settings.is_started) {
+          goToGame();
+          return;
         }
 
         if (redirectedRef.current) {
@@ -152,7 +179,7 @@ export default function LobbyClient() {
     };
   }, [loadLobbyData]);
 
-  // Abonnement Supabase Realtime sur public.game_settings (redirection automatique au top départ)
+  // Abonnement Supabase Realtime sur public.game_settings (redirection automatique au top départ + broadcast live)
   useEffect(() => {
     const supabase = getBrowserSupabase();
     const hasRealtime = Boolean(supabase);
@@ -173,19 +200,37 @@ export default function LobbyClient() {
             const row = payload.new as Partial<GameSettings> | undefined;
             if (!row) return;
             setSettings((prev) => ({
+              ...prev,
+              phase: row.phase ?? prev.phase,
               planned_start_time:
                 'planned_start_time' in row
                   ? (row.planned_start_time ?? null)
                   : prev.planned_start_time,
+              planned_end_time:
+                'planned_end_time' in row
+                  ? (row.planned_end_time ?? null)
+                  : prev.planned_end_time,
               is_started: typeof row.is_started === 'boolean' ? row.is_started : prev.is_started,
               registrations_open:
                 typeof row.registrations_open === 'boolean'
                   ? row.registrations_open
                   : prev.registrations_open,
+              broadcast_message:
+                'broadcast_message' in row
+                  ? (row.broadcast_message ?? null)
+                  : prev.broadcast_message,
+              broadcast_updated_at:
+                'broadcast_updated_at' in row
+                  ? (row.broadcast_updated_at ?? null)
+                  : prev.broadcast_updated_at,
+              gps_penalty_minutes:
+                typeof row.gps_penalty_minutes === 'number'
+                  ? row.gps_penalty_minutes
+                  : prev.gps_penalty_minutes,
               updated_at: row.updated_at ?? prev.updated_at,
             }));
 
-            if (row.is_started === true) {
+            if (row.is_started === true && !isAdminPreviewRef.current) {
               goToGame();
             }
           }
@@ -193,7 +238,6 @@ export default function LobbyClient() {
         .subscribe();
     }
 
-    // Filet de sécurité polling (5s sans Realtime, 15s avec Realtime pour la liste des équipes et 4G instable)
     const pollMs = hasRealtime ? 15_000 : 5_000;
     const intervalId = setInterval(() => {
       if (!document.hidden && !redirectedRef.current) {
@@ -256,7 +300,9 @@ export default function LobbyClient() {
       <div className="min-h-dvh bg-alpine-topo text-slate-900 flex items-center justify-center p-6">
         <div className="bg-white border border-slate-200 rounded-2xl px-6 py-4 shadow-sm flex items-center gap-3 text-sm font-semibold text-slate-700">
           <RefreshIcon size={18} className="animate-spin text-blue-700" />
-          {redirectingToGame ? 'Départ lancé ! Chargement de la carte…' : "Chargement de la salle d'attente…"}
+          {redirectingToGame
+            ? 'Départ lancé ! Chargement de la carte…'
+            : "Chargement de la salle d'attente…"}
         </div>
       </div>
     );
@@ -264,6 +310,24 @@ export default function LobbyClient() {
 
   return (
     <div className="min-h-dvh bg-alpine-topo text-slate-900 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+      {/* Bandeau Aperçu Organisateur (lecture seule) */}
+      {isAdminPreview && (
+        <div className="bg-slate-900 text-white border-b border-slate-700 px-4 py-2.5">
+          <div className="max-w-lg mx-auto flex items-center justify-between gap-2 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-bold text-blue-300">
+              <EyeIcon size={15} />
+              Aperçu Organisateur (lecture seule)
+            </span>
+            <Link
+              href="/admin"
+              className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold inline-flex items-center gap-1.5 transition"
+            >
+              <ArrowLeftIcon size={14} /> Retour Admin
+            </Link>
+          </div>
+        </div>
+      )}
+
       {/* Header Forfait de Ski */}
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 pt-[env(safe-area-inset-top)]">
         <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-3">
@@ -286,12 +350,28 @@ export default function LobbyClient() {
           </div>
 
           <span className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold border bg-amber-50 text-amber-800 border-amber-200">
-            En attente
+            {settings.is_started ? 'Course lancée' : 'En attente'}
           </span>
         </div>
       </header>
 
       <main className="max-w-lg mx-auto px-4 pt-4 space-y-4">
+        {/* Message diffusé par l'organisation */}
+        {settings.broadcast_message && (
+          <div
+            role="status"
+            className="bg-orange-50 border-2 border-orange-300 rounded-2xl p-4 flex items-start gap-3 text-sm font-semibold text-orange-950 shadow-sm"
+          >
+            <MegaphoneIcon size={19} className="shrink-0 mt-0.5 text-orange-600" />
+            <div className="min-w-0 space-y-0.5">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-orange-700">
+                Message de l&apos;organisation
+              </p>
+              <p className="leading-snug">{settings.broadcast_message}</p>
+            </div>
+          </div>
+        )}
+
         {/* Carte principale : compte à rebours indicatif */}
         <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
           <div className="bg-blue-700 text-white px-5 py-4 flex items-center justify-between gap-3">
@@ -332,6 +412,14 @@ export default function LobbyClient() {
                   <span className="text-slate-900 tabular-nums">
                     {formatTimeShortFR(settings.planned_start_time)}
                   </span>
+                  {settings.planned_end_time && (
+                    <>
+                      {' • '}Fin prévue à{' '}
+                      <span className="text-slate-900 tabular-nums">
+                        {formatTimeShortFR(settings.planned_end_time)}
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
             )}
@@ -348,51 +436,16 @@ export default function LobbyClient() {
           </div>
         </section>
 
-        {/* Récapitulatif des règles / déroulement */}
+        {/* Règles unifiées du jeu */}
         <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
           <h2 className="text-xs uppercase tracking-wider text-slate-600 font-bold">
             Règles &amp; déroulement
           </h2>
-
-          <div className="space-y-2.5 text-sm text-slate-700 leading-relaxed">
-            <div className="flex items-start gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
-              <CompassIcon size={18} className="text-blue-700 shrink-0 mt-0.5" />
-              <p>
-                <strong className="text-slate-900">Parcours à ski :</strong> dès le top départ,
-                rejoins les balises affichées sur ta carte dans l&apos;ordre indiqué.
-              </p>
-            </div>
-
-            <div className="flex items-start gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
-              <QrCodeIcon size={18} className="text-orange-600 shrink-0 mt-0.5" />
-              <p>
-                <strong className="text-slate-900">Validation NFC / QR :</strong> scanne la puce
-                ou le QR Code de chaque balise pour débloquer l&apos;indice suivant.
-              </p>
-            </div>
-
-            <div className="flex items-start gap-3 bg-slate-50 border border-slate-200/80 rounded-xl p-3">
-              <WifiOffIcon size={18} className="text-slate-600 shrink-0 mt-0.5" />
-              <p>
-                <strong className="text-slate-900">Mode hors-ligne :</strong> si la 4G coupe en
-                altitude, ton scan est conservé sur le téléphone et envoyé automatiquement ensuite.
-              </p>
-            </div>
-
-            <div className="flex items-start gap-3 bg-blue-50 border border-blue-200 rounded-xl p-3 text-xs text-blue-900">
-              <p>
-                <strong>Contact organisation :</strong> Emeric{' '}
-                <a href="tel:+32477079852" className="underline underline-offset-2 font-semibold">
-                  0477 07 98 52
-                </a>
-                {' — '}Sam{' '}
-                <a href="tel:+32487489796" className="underline underline-offset-2 font-semibold">
-                  0487 48 97 96
-                </a>
-                . Amusez-vous et restez prudents sur les pistes !
-              </p>
-            </div>
-          </div>
+          <GameRules
+            plannedEndTime={settings.planned_end_time}
+            gpsPenaltyMinutes={settings.gps_penalty_minutes ?? 10}
+            compact
+          />
         </section>
 
         {/* Liste publique des équipes inscrites (noms uniquement) */}
@@ -420,12 +473,15 @@ export default function LobbyClient() {
           ) : (
             <ul className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
               {teams.map((name, idx) => {
-                const isOwnTeam = name.toLowerCase() === teamName.toLowerCase();
+                const isOwnTeam =
+                  Boolean(teamName) && name.toLowerCase() === teamName.toLowerCase();
                 return (
                   <li
                     key={`${name}-${idx}`}
                     className={`px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 ${
-                      isOwnTeam ? 'bg-blue-50/70 font-bold text-blue-900' : 'text-slate-800 font-medium'
+                      isOwnTeam
+                        ? 'bg-blue-50/70 font-bold text-blue-900'
+                        : 'text-slate-800 font-medium'
                     }`}
                   >
                     <span className="truncate">{name}</span>
@@ -445,16 +501,18 @@ export default function LobbyClient() {
           </p>
         </section>
 
-        <footer className="pt-2 flex justify-center">
-          <button
-            type="button"
-            onClick={() => setShowLogoutConfirm(true)}
-            className="min-h-[44px] px-4 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-red-700 rounded-xl transition"
-          >
-            <LogOutIcon size={15} />
-            Changer d&apos;équipe
-          </button>
-        </footer>
+        {!isAdminPreview && (
+          <footer className="pt-2 flex justify-center">
+            <button
+              type="button"
+              onClick={() => setShowLogoutConfirm(true)}
+              className="min-h-[44px] px-4 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-red-700 rounded-xl transition"
+            >
+              <LogOutIcon size={15} />
+              Changer d&apos;équipe
+            </button>
+          </footer>
+        )}
       </main>
 
       {showLogoutConfirm && (

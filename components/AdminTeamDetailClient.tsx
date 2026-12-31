@@ -7,11 +7,14 @@ import {
   AlertTriangleIcon,
   ArrowLeftIcon,
   CheckCircleIcon,
+  FastForwardIcon,
+  MapPinIcon,
   RefreshIcon,
   RotateCcwIcon,
   ShieldAlertIcon,
   SkipForwardIcon,
   TrashIcon,
+  TrophyIcon,
   XIcon,
 } from '@/components/Icons';
 import { plural } from '@/lib/format';
@@ -32,6 +35,7 @@ export default function AdminTeamDetailClient({
 
   const [detail, setDetail] = useState<AdminTeamDetailResponse | null>(null);
   const [gameStatus, setGameStatus] = useState<GameStatus | null>(null);
+  const [gpsPenaltyDefault, setGpsPenaltyDefault] = useState<number>(10);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -41,14 +45,15 @@ export default function AdminTeamDetailClient({
   } | null>(null);
 
   const [advancing, setAdvancing] = useState(false);
+  const [skipping, setSkipping] = useState(false);
   const [reverting, setReverting] = useState(false);
+  const [updatingScanId, setUpdatingScanId] = useState<string | null>(null);
   const [resetting, setResetting] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [updatingPassword, setUpdatingPassword] = useState(false);
   const [togglingTest, setTogglingTest] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
-  // Modals de confirmation pour actions destructives
   const [showResetModal, setShowResetModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
 
@@ -77,6 +82,9 @@ export default function AdminTeamDetailClient({
         const typed = data as AdminTeamDetailResponse;
         if (typed.gameStatus) {
           setGameStatus(typed.gameStatus);
+        }
+        if (typeof typed.gpsPenaltyDefault === 'number') {
+          setGpsPenaltyDefault(typed.gpsPenaltyDefault);
         }
 
         setError(null);
@@ -111,7 +119,7 @@ export default function AdminTeamDetailClient({
       : '';
     if (
       !window.confirm(
-        `Valider manuellement l'étape ${nextStep}/${detail.team.total_steps}${target} pour « ${detail.team.name} » ?`
+        `Valider manuellement l'étape ${nextStep}/${detail.team.total_steps}${target} pour « ${detail.team.name} » ? (Sans pénalité de temps)`
       )
     ) {
       return;
@@ -131,10 +139,7 @@ export default function AdminTeamDetailClient({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatusMsg({
-          text: data.error || 'Validation impossible.',
-          tone: 'error',
-        });
+        setStatusMsg({ text: data.error || 'Validation impossible.', tone: 'error' });
         return;
       }
       setStatusMsg({
@@ -143,25 +148,58 @@ export default function AdminTeamDetailClient({
       });
       await loadDetail({ silent: true });
     } catch {
-      setStatusMsg({
-        text: 'Erreur réseau lors de la validation.',
-        tone: 'error',
-      });
+      setStatusMsg({ text: 'Erreur réseau lors de la validation.', tone: 'error' });
     } finally {
       setAdvancing(false);
     }
   };
 
-  const handleRevertLastStep = async () => {
-    if (!detail || detail.team.current_step === 0) return;
-    const revertedStep = detail.team.current_step;
+  const handleSkipCurrentBeacon = async () => {
+    if (!detail) return;
+    const target = detail.team.active_beacon_name || 'la balise actuelle';
     if (
       !window.confirm(
-        `Annuler la dernière étape (${revertedStep}/${detail.team.total_steps}) de l'équipe « ${detail.team.name} » ?`
+        `Remontée fermée : déplacer « ${target} » en fin de parcours pour « ${detail.team.name} » ?\n\nL'équipe passe à la balise suivante sans débloquer d'indice gratuitement.`
       )
     ) {
       return;
     }
+
+    setSkipping(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'skip_current_beacon',
+          teamId: detail.team.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMsg({ text: data.error || 'Déplacement impossible.', tone: 'error' });
+        return;
+      }
+      setStatusMsg({
+        text: `« ${data.skippedBeaconName} » déplacée en fin de parcours. Nouvelle cible : « ${data.nextBeaconName} ».`,
+        tone: 'success',
+      });
+      await loadDetail({ silent: true });
+    } catch {
+      setStatusMsg({ text: 'Erreur réseau lors du déplacement.', tone: 'error' });
+    } finally {
+      setSkipping(false);
+    }
+  };
+
+  const handleRevertLastStep = async () => {
+    if (!detail) return;
+    if (!detail.team.is_arrival_validated && detail.team.current_step === 0) return;
+    const msg = detail.team.is_arrival_validated
+      ? `Annuler la validation d'Arrivée de « ${detail.team.name} » ?`
+      : `Annuler la dernière étape (${detail.team.current_step}/${detail.team.total_steps}) de l'équipe « ${detail.team.name} » ?`;
+    if (!window.confirm(msg)) return;
 
     setReverting(true);
     setStatusMsg(null);
@@ -183,17 +221,55 @@ export default function AdminTeamDetailClient({
         return;
       }
       setStatusMsg({
-        text: `Étape ${data.revertedStep ?? revertedStep} annulée (${plural(Number(data.deletedScans ?? 0), 'scan supprimé', 'scans supprimés')}).`,
+        text: data.revertedArrival
+          ? `Validation d'Arrivée annulée pour « ${detail.team.name} ».`
+          : `Étape ${data.revertedStep ?? detail.team.current_step} annulée.`,
         tone: 'success',
       });
       await loadDetail({ silent: true });
     } catch {
       setStatusMsg({
-        text: "Erreur réseau lors de l'annulation de la dernière étape.",
+        text: "Erreur réseau lors de l'annulation.",
         tone: 'error',
       });
     } finally {
       setReverting(false);
+    }
+  };
+
+  const handleConfirmGpsAlert = async (scanId: string, confirmed: boolean) => {
+    setUpdatingScanId(scanId);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'confirm_gps_alert',
+          scanId,
+          confirmed,
+          penaltyMinutes: confirmed ? gpsPenaltyDefault : 0,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setStatusMsg({
+          text: data.error || 'Impossible de mettre à jour la pénalité GPS.',
+          tone: 'error',
+        });
+        return;
+      }
+      setStatusMsg({
+        text: confirmed
+          ? `Alerte GPS confirmée : +${data.penaltyMinutes} min appliquées au chrono.`
+          : 'Pénalité GPS annulée.',
+        tone: 'success',
+      });
+      await loadDetail({ silent: true });
+    } catch {
+      setStatusMsg({ text: 'Erreur réseau lors de la mise à jour GPS.', tone: 'error' });
+    } finally {
+      setUpdatingScanId(null);
     }
   };
 
@@ -212,10 +288,7 @@ export default function AdminTeamDetailClient({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatusMsg({
-          text: data.error || 'Réinitialisation impossible.',
-          tone: 'error',
-        });
+        setStatusMsg({ text: data.error || 'Réinitialisation impossible.', tone: 'error' });
         return;
       }
       setStatusMsg({
@@ -224,10 +297,7 @@ export default function AdminTeamDetailClient({
       });
       await loadDetail({ silent: true });
     } catch {
-      setStatusMsg({
-        text: 'Erreur réseau lors de la réinitialisation.',
-        tone: 'error',
-      });
+      setStatusMsg({ text: 'Erreur réseau lors de la réinitialisation.', tone: 'error' });
     } finally {
       setResetting(false);
       setShowResetModal(false);
@@ -281,19 +351,13 @@ export default function AdminTeamDetailClient({
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setStatusMsg({
-          text: data.error || 'Suppression impossible.',
-          tone: 'error',
-        });
+        setStatusMsg({ text: data.error || 'Suppression impossible.', tone: 'error' });
         setDeleting(false);
         return;
       }
       router.replace('/admin');
     } catch {
-      setStatusMsg({
-        text: 'Erreur réseau lors de la suppression.',
-        tone: 'error',
-      });
+      setStatusMsg({ text: 'Erreur réseau lors de la suppression.', tone: 'error' });
       setDeleting(false);
     } finally {
       setShowDeleteModal(false);
@@ -333,10 +397,7 @@ export default function AdminTeamDetailClient({
         tone: 'success',
       });
     } catch {
-      setStatusMsg({
-        text: 'Erreur réseau lors du changement de statut.',
-        tone: 'error',
-      });
+      setStatusMsg({ text: 'Erreur réseau lors du changement de statut.', tone: 'error' });
     } finally {
       setTogglingTest(false);
     }
@@ -351,16 +412,21 @@ export default function AdminTeamDetailClient({
     );
   }
 
-  const teamStatusLabel =
-    detail?.team.is_completed
-      ? 'Terminé'
+  const isArrivalValidated = Boolean(detail?.team.is_arrival_validated || detail?.team.finished_at);
+  const remainingBeacons = detail ? detail.team.total_steps - detail.team.current_step : 0;
+
+  const teamStatusLabel = isArrivalValidated
+    ? 'Arrivée validée (Fût)'
+    : detail?.team.is_completed
+      ? 'Parcours fini (cherche le Fût)'
       : detail && detail.team.current_step > 0
         ? 'En course'
         : 'Pas commencé';
 
-  const teamStatusClass =
-    detail && detail.team.is_completed
-      ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+  const teamStatusClass = isArrivalValidated
+    ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200'
+    : detail?.team.is_completed
+      ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
       : detail && detail.team.current_step > 0
         ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
         : 'bg-slate-900 border-slate-700 text-slate-300';
@@ -382,6 +448,8 @@ export default function AdminTeamDetailClient({
               className: 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300',
             }
           : null;
+
+  const gpsAlertScans = detail ? detail.scans.filter((s) => s.gps_alert) : [];
 
   return (
     <div className="min-h-dvh bg-slate-950 text-white pb-[max(4rem,env(safe-area-inset-bottom))]">
@@ -460,24 +528,28 @@ export default function AdminTeamDetailClient({
 
         {detail && (
           <>
-            {/* STATUT ÉQUIPE */}
+            {/* STATUT ÉQUIPE & CHRONO DEPUIS TOP DÉPART */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-              {/* Badge Statut équipe */}
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-lg font-bold mb-2">Statut équipe</h2>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`text-xs font-bold px-2.5 py-1 rounded-lg border ${teamStatusClass}`}
-                    >
-                      {teamStatusLabel}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`text-xs font-bold px-2.5 py-1 rounded-lg border inline-flex items-center gap-1.5 ${teamStatusClass}`}
+                  >
+                    {isArrivalValidated && <TrophyIcon size={13} />}
+                    {teamStatusLabel}
+                  </span>
+                  {detail.team.is_test && (
+                    <span className="text-xs font-bold uppercase px-2.5 py-1 rounded-lg border bg-indigo-500/20 border-indigo-400/40 text-indigo-200">
+                      Équipe de test
                     </span>
-                    {detail.team.is_test && (
-                      <span className="text-xs font-bold uppercase px-2.5 py-1 rounded-lg border bg-indigo-500/20 border-indigo-400/40 text-indigo-200">
-                        Équipe de test
-                      </span>
-                    )}
-                  </div>
+                  )}
+                  {gameStatusBadge && (
+                    <span
+                      className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${gameStatusBadge.className}`}
+                    >
+                      {gameStatusBadge.label}
+                    </span>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -497,18 +569,6 @@ export default function AdminTeamDetailClient({
                 </button>
               </div>
 
-              {/* Badge Statut global de la partie (séparé) */}
-              {gameStatusBadge && (
-                <div>
-                  <h2 className="text-lg font-bold mb-2">Statut global</h2>
-                  <span
-                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${gameStatusBadge.className}`}
-                  >
-                    {gameStatusBadge.label}
-                  </span>
-                </div>
-              )}
-
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
@@ -523,34 +583,62 @@ export default function AdminTeamDetailClient({
                     Balise cible
                   </p>
                   <p className="text-sm font-bold text-orange-300 mt-1 truncate">
-                    {detail.team.is_completed
-                      ? 'Toutes validées'
-                      : detail.team.active_beacon_name || '—'}
+                    {isArrivalValidated
+                      ? `Arrivée à ${formatTimeShortFR(detail.team.finished_at)}`
+                      : detail.team.is_completed
+                        ? 'Recherche du Fût'
+                        : detail.team.active_beacon_name || '—'}
                   </p>
                 </div>
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                    Départ (1er scan)
+                    Temps brut (top départ)
                   </p>
                   <p className="text-sm font-bold text-slate-100 mt-1 tabular-nums">
-                    {detail.stats.started_at ? formatTimeShortFR(detail.stats.started_at) : '—'}
+                    {formatDurationFR(detail.stats.raw_elapsed_ms ?? detail.stats.total_elapsed_ms)}
                   </p>
+                  {(detail.stats.penalty_minutes ?? 0) > 0 && (
+                    <p className="text-[11px] font-bold text-amber-400 mt-0.5 tabular-nums">
+                      +{detail.stats.penalty_minutes} min pénalité GPS
+                    </p>
+                  )}
                 </div>
                 <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
-                    Temps écoulé
+                    Temps net
                   </p>
-                  <p className="text-sm font-bold text-emerald-300 mt-1 tabular-nums">
+                  <p className="text-sm font-extrabold text-emerald-300 mt-1 tabular-nums">
                     {formatDurationFR(detail.stats.total_elapsed_ms)}
                   </p>
                 </div>
               </div>
 
+              {detail.stats.last_position && (
+                <div className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                  <span className="inline-flex items-center gap-1.5 font-semibold">
+                    <MapPinIcon size={14} className="text-blue-400" />
+                    Dernière position connue ({detail.stats.last_position.beacon_name}) :
+                  </span>
+                  <span className="font-mono text-slate-400 tabular-nums">
+                    {detail.stats.last_position.latitude.toFixed(5)},{' '}
+                    {detail.stats.last_position.longitude.toFixed(5)}
+                    {detail.stats.last_position.accuracy != null
+                      ? ` (±${Math.round(detail.stats.last_position.accuracy)} m)`
+                      : ''}{' '}
+                    • {formatTimeShortFR(detail.stats.last_position.scanned_at)}
+                  </span>
+                </div>
+              )}
+
               {detail.team.total_steps > 0 && (
                 <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
                   <div
                     className={`h-full transition-all ${
-                      detail.team.is_completed ? 'bg-emerald-500' : 'bg-blue-500'
+                      isArrivalValidated
+                        ? 'bg-emerald-500'
+                        : detail.team.is_completed
+                          ? 'bg-orange-500'
+                          : 'bg-blue-500'
                     }`}
                     style={{
                       width: `${Math.min(
@@ -563,28 +651,122 @@ export default function AdminTeamDetailClient({
               )}
 
               <div className="pt-1 flex flex-wrap gap-2">
-                {detail.team.total_steps > 0 && !detail.team.is_completed && (
-                  <button
-                    type="button"
-                    disabled={advancing || reverting}
-                    onClick={() => void handleForceAdvance()}
-                    className="min-h-[46px] px-4 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
-                  >
-                    <SkipForwardIcon size={16} />
-                    {advancing ? 'Validation…' : "Valider l'étape suivante"}
-                  </button>
+                {detail.team.total_steps > 0 && !isArrivalValidated && detail.team.current_step < detail.team.total_steps && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={advancing || skipping || reverting}
+                      onClick={() => void handleForceAdvance()}
+                      className="min-h-[46px] px-4 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
+                    >
+                      <SkipForwardIcon size={16} />
+                      {advancing ? 'Validation…' : "Valider l'étape (sans pénalité)"}
+                    </button>
+
+                    {remainingBeacons >= 2 && (
+                      <button
+                        type="button"
+                        disabled={advancing || skipping || reverting}
+                        onClick={() => void handleSkipCurrentBeacon()}
+                        className="min-h-[46px] px-4 bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 text-white rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
+                      >
+                        <FastForwardIcon size={16} />
+                        {skipping ? 'Déplacement…' : 'Remontée fermée : déplacer en fin'}
+                      </button>
+                    )}
+                  </>
                 )}
                 <button
                   type="button"
-                  disabled={advancing || reverting || detail.team.current_step === 0}
+                  disabled={
+                    advancing ||
+                    skipping ||
+                    reverting ||
+                    (!isArrivalValidated && detail.team.current_step === 0)
+                  }
                   onClick={() => void handleRevertLastStep()}
                   className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
                 >
                   <RotateCcwIcon size={16} />
-                  {reverting ? 'Annulation…' : 'Annuler la dernière étape'}
+                  {reverting
+                    ? 'Annulation…'
+                    : isArrivalValidated
+                      ? "Annuler l'Arrivée"
+                      : 'Annuler la dernière étape'}
                 </button>
               </div>
             </section>
+
+            {/* ALERTES GPS & PÉNALITÉS DE L'ÉQUIPE */}
+            {gpsAlertScans.length > 0 && (
+              <section className="bg-amber-950/35 border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangleIcon size={18} className="text-amber-400 shrink-0 mt-0.5" />
+                  <div>
+                    <h2 className="text-base font-bold text-amber-200 tabular-nums">
+                      Alertes GPS ({gpsAlertScans.length})
+                    </h2>
+                    <p className="text-xs text-amber-200/75">
+                      Confirme une alerte pour ajouter +{gpsPenaltyDefault} min au temps net de cette
+                      équipe.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  {gpsAlertScans.map((sc) => (
+                    <div
+                      key={sc.id}
+                      className="bg-slate-950/90 border border-amber-500/30 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-bold text-white">
+                          {sc.is_arrival_scan
+                            ? 'Arrivée (Fût)'
+                            : `Étape ${sc.step_number ?? '?'}`}{' '}
+                          — {sc.beacon_name}
+                        </p>
+                        <p className="text-amber-300 font-semibold">
+                          {sc.gps_alert_reason || 'Alerte GPS'}
+                        </p>
+                        <p className="text-[11px] font-mono text-slate-400 tabular-nums">
+                          {formatDateTimeFR(sc.scanned_at)}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {sc.gps_alert_confirmed ? (
+                          <>
+                            <span className="px-2.5 py-1 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 font-bold tabular-nums">
+                              Confirmée (+{sc.penalty_minutes ?? gpsPenaltyDefault} min)
+                            </span>
+                            <button
+                              type="button"
+                              disabled={updatingScanId === sc.id}
+                              onClick={() => void handleConfirmGpsAlert(sc.id, false)}
+                              className="min-h-[40px] px-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg font-bold"
+                            >
+                              Annuler
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={updatingScanId === sc.id}
+                            onClick={() => void handleConfirmGpsAlert(sc.id, true)}
+                            className="min-h-[40px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg font-bold tabular-nums"
+                          >
+                            {updatingScanId === sc.id
+                              ? '…'
+                              : `Confirmer (+${gpsPenaltyDefault} min)`}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* ORDRE COMPLET DU PARCOURS */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
@@ -658,7 +840,11 @@ export default function AdminTeamDetailClient({
                     >
                       <div className="min-w-0">
                         <p className="font-semibold text-white tabular-nums">
-                          {sc.step_number ? `Étape ${sc.step_number} — ` : ''}
+                          {sc.is_arrival_scan
+                            ? '🏁 Arrivée — '
+                            : sc.step_number
+                              ? `Étape ${sc.step_number} — `
+                              : ''}
                           {sc.beacon_name}
                         </p>
                         <p className="text-xs font-mono text-slate-400 tabular-nums">
@@ -671,17 +857,28 @@ export default function AdminTeamDetailClient({
                         )}
                       </div>
 
-                      <span
-                        className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border shrink-0 self-start sm:self-center ${
-                          sc.validated_by_admin
-                            ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                            : 'bg-blue-500/15 text-blue-300 border-blue-500/40'
-                        }`}
-                      >
-                        {sc.validated_by_admin
-                          ? 'Validation manuelle admin'
-                          : 'Scan NFC / QR'}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                        {sc.gps_alert_confirmed && (
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-red-500/20 text-red-200 border border-red-500/40 tabular-nums">
+                            +{sc.penalty_minutes} min
+                          </span>
+                        )}
+                        <span
+                          className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border ${
+                            sc.is_arrival_scan
+                              ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
+                              : sc.validated_by_admin
+                                ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+                                : 'bg-blue-500/15 text-blue-300 border-blue-500/40'
+                          }`}
+                        >
+                          {sc.is_arrival_scan
+                            ? 'Arrivée (Fût)'
+                            : sc.validated_by_admin
+                              ? 'Validation manuelle admin'
+                              : 'Scan NFC / QR'}
+                        </span>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -704,9 +901,20 @@ export default function AdminTeamDetailClient({
                       key={clue.step_number}
                       className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2"
                     >
-                      <span className="text-xs font-extrabold text-orange-400 shrink-0 w-24 tabular-nums">
-                        INDICE #{String(clue.step_number).padStart(2, '0')}
-                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-xs font-extrabold text-orange-400 tabular-nums">
+                          INDICE #{String(clue.step_number).padStart(2, '0')}
+                        </span>
+                        <span
+                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
+                            clue.category === 'zone'
+                              ? 'bg-purple-500/15 text-purple-300 border-purple-500/40'
+                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                          }`}
+                        >
+                          {clue.category === 'zone' ? 'Zone' : 'Détail'}
+                        </span>
+                      </div>
                       <p className="text-sm text-slate-200">{clue.content}</p>
                     </div>
                   ))}
@@ -719,7 +927,7 @@ export default function AdminTeamDetailClient({
               <div>
                 <h2 className="text-base font-bold">Accès équipe</h2>
                 <p className="text-xs text-slate-400 mt-1">
-                  Définis un mot de passe temporaire et communique-le à l'équipe.
+                  Définis un mot de passe temporaire et communique-le à l&apos;équipe.
                 </p>
               </div>
               <form
@@ -760,7 +968,7 @@ export default function AdminTeamDetailClient({
               </form>
             </section>
 
-            {/* ZONE DANGER ÉQUIPE (actions destructives séparées en bas) */}
+            {/* ZONE DANGER ÉQUIPE */}
             <section className="bg-red-950/20 border border-red-500/30 rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-start gap-2.5">
                 <ShieldAlertIcon size={19} className="text-red-400 shrink-0 mt-0.5" />
@@ -790,7 +998,7 @@ export default function AdminTeamDetailClient({
                   className="min-h-[46px] px-4 bg-red-600/20 hover:bg-red-600/35 disabled:opacity-50 border border-red-500/50 text-red-200 rounded-xl text-xs font-bold transition inline-flex items-center gap-2"
                 >
                   <TrashIcon size={15} />
-                  Supprimer l'équipe
+                  Supprimer l&apos;équipe
                 </button>
               </div>
             </section>
@@ -811,7 +1019,7 @@ export default function AdminTeamDetailClient({
               </div>
               <p className="text-sm text-slate-300">
                 Cela va remettre la progression de <strong className="text-white">{detail.team.name}</strong> à 0 et
-                supprimer tous ses scans. Les autres équipes ne sont pas affectées.
+                supprimer tous ses scans (y compris son Arrivée éventuelle). Les autres équipes ne sont pas affectées.
               </p>
               <div className="flex flex-col sm:flex-row gap-2.5 pt-2">
                 <button
@@ -849,7 +1057,7 @@ export default function AdminTeamDetailClient({
                 <h3 className="font-bold text-lg text-white">Confirmer la suppression</h3>
               </div>
               <p className="text-sm text-slate-300">
-                Cela va supprimer <strong className="text-white">DÉFINITIVEMENT</strong> l'équipe{" "}
+                Cela va supprimer <strong className="text-white">DÉFINITIVEMENT</strong> l&apos;équipe{' '}
                 <strong className="text-white">{detail.team.name}</strong> et tous ses scans
                 associés. Cette action est <strong className="text-red-300">irréversible</strong>.
               </p>

@@ -18,11 +18,13 @@ import {
   CopyIcon,
   EyeIcon,
   EyeOffIcon,
+  FastForwardIcon,
   FlagIcon,
   LocateIcon,
   LockIcon,
   LogOutIcon,
   MapPinIcon,
+  MegaphoneIcon,
   MountainIcon,
   MoveIcon,
   PlusIcon,
@@ -33,22 +35,26 @@ import {
   ShieldAlertIcon,
   ShuffleIcon,
   SkipForwardIcon,
+  StarIcon,
   TicketIcon,
   TrashIcon,
+  TrophyIcon,
   UsersIcon,
   XIcon,
 } from '@/components/Icons';
 import { formatDistance } from '@/lib/distance';
 import { plural } from '@/lib/format';
-import { formatTimeShortFR, getBeaconZoneStatus } from '@/lib/san-sicario';
+import { detectRouteDirection } from '@/lib/routes';
+import { formatDurationFR, formatTimeShortFR, getBeaconZoneStatus } from '@/lib/san-sicario';
 import type {
   AdminBeacon,
   AdminClue,
   AdminGpsAlert,
   AdminTeam,
+  ClueCategory,
+  GamePhase,
   GameSettings,
   GameState,
-  GameStatus,
 } from '@/lib/types';
 
 const AdminBeaconsMap = dynamic(() => import('@/components/AdminBeaconsMap'), {
@@ -82,25 +88,35 @@ const AUTO_REFRESH_INTERVAL_MS = 18000;
 
 type AdminTab = 'live' | 'beacons' | 'clues' | 'teams';
 
-const GAME_STATUS_OPTIONS: Array<{
-  value: GameStatus;
+const GAME_PHASE_STEPS: Array<{
+  value: GamePhase;
   label: string;
+  shortLabel: string;
   activeClass: string;
 }> = [
   {
-    value: 'waiting',
-    label: 'En attente',
+    value: 'preparation',
+    label: 'Préparation',
+    shortLabel: 'Prép.',
+    activeClass: 'bg-slate-600 text-white border-slate-400',
+  },
+  {
+    value: 'lobby',
+    label: 'Lobby ouvert',
+    shortLabel: 'Lobby',
     activeClass: 'bg-amber-600 text-white border-amber-400',
   },
   {
     value: 'running',
-    label: 'En cours',
+    label: 'En course',
+    shortLabel: 'Course',
     activeClass: 'bg-emerald-600 text-white border-emerald-400',
   },
   {
     value: 'finished',
     label: 'Terminé',
-    activeClass: 'bg-slate-600 text-white border-slate-400',
+    shortLabel: 'Fin',
+    activeClass: 'bg-indigo-600 text-white border-indigo-400',
   },
 ];
 
@@ -133,21 +149,37 @@ export default function AdminPage() {
     updated_at: null,
   });
   const [gameSettings, setGameSettings] = useState<GameSettings>({
+    phase: 'lobby',
     planned_start_time: null,
+    planned_end_time: null,
     is_started: false,
     registrations_open: true,
+    allow_reverse: true,
+    broadcast_message: null,
+    broadcast_updated_at: null,
+    gps_penalty_minutes: 10,
     updated_at: null,
   });
   const [plannedStartInput, setPlannedStartInput] = useState('');
+  const [plannedEndInput, setPlannedEndInput] = useState('');
+  const [broadcastInput, setBroadcastInput] = useState('');
+  const [gpsPenaltyInput, setGpsPenaltyInput] = useState('10');
   const [savingSettings, setSavingSettings] = useState(false);
   const [togglingTeamTestId, setTogglingTeamTestId] = useState<string | null>(null);
+  const [updatingAlertId, setUpdatingAlertId] = useState<string | null>(null);
 
   // Balises
   const [newBeaconName, setNewBeaconName] = useState('');
   const [newBeaconLat, setNewBeaconLat] = useState('');
   const [newBeaconLng, setNewBeaconLng] = useState('');
+  const [newBeaconAlt, setNewBeaconAlt] = useState('');
   const [creatingBeacon, setCreatingBeacon] = useState(false);
-  const [gpsEdits, setGpsEdits] = useState<Record<string, { lat: string; lng: string }>>({});
+  const [creatingArrival, setCreatingArrival] = useState(false);
+  const [togglingStartId, setTogglingStartId] = useState<string | null>(null);
+  const [reorderingBeaconId, setReorderingBeaconId] = useState<string | null>(null);
+  const [gpsEdits, setGpsEdits] = useState<
+    Record<string, { lat: string; lng: string; alt: string }>
+  >({});
   const [dirtyGpsIds, setDirtyGpsIds] = useState<Record<string, boolean>>({});
   const [calibrationInfo, setCalibrationInfo] = useState<Record<string, number>>({});
   const [expandedBeaconIds, setExpandedBeaconIds] = useState<Record<string, boolean>>({});
@@ -163,14 +195,17 @@ export default function AdminPage() {
 
   // Indices
   const [newClueContent, setNewClueContent] = useState('');
+  const [newClueCategory, setNewClueCategory] = useState<ClueCategory>('detail');
   const [creatingClue, setCreatingClue] = useState(false);
   const [clueEdits, setClueEdits] = useState<Record<string, string>>({});
+  const [clueCategoryEdits, setClueCategoryEdits] = useState<Record<string, ClueCategory>>({});
   const [dirtyClueIds, setDirtyClueIds] = useState<Record<string, boolean>>({});
 
   // Parcours, contrôle & modale danger RESET
   const [generatingRoutes, setGeneratingRoutes] = useState(false);
   const [assigningTeamId, setAssigningTeamId] = useState<string | null>(null);
   const [advancingTeamId, setAdvancingTeamId] = useState<string | null>(null);
+  const [skippingTeamId, setSkippingTeamId] = useState<string | null>(null);
   const [updatingGameStatus, setUpdatingGameStatus] = useState(false);
   const [showResetModal, setShowResetModal] = useState(false);
   const [resetConfirmText, setResetConfirmText] = useState('');
@@ -180,6 +215,9 @@ export default function AdminPage() {
   const dirtyClueIdsRef = useRef<Set<string>>(new Set());
   const initializedAccordionRef = useRef(false);
   const plannedStartDirtyRef = useRef(false);
+  const plannedEndDirtyRef = useRef(false);
+  const broadcastDirtyRef = useRef(false);
+  const gpsPenaltyDirtyRef = useRef(false);
   const beaconsMapAnchorRef = useRef<HTMLDivElement | null>(null);
   const newBeaconNameInputRef = useRef<HTMLInputElement | null>(null);
   const mapFocusSeqRef = useRef(0);
@@ -236,6 +274,15 @@ export default function AdminPage() {
           if (!plannedStartDirtyRef.current) {
             setPlannedStartInput(toLocalDateTimeInput(loadedSettings.planned_start_time));
           }
+          if (!plannedEndDirtyRef.current) {
+            setPlannedEndInput(toLocalDateTimeInput(loadedSettings.planned_end_time ?? null));
+          }
+          if (!broadcastDirtyRef.current) {
+            setBroadcastInput(loadedSettings.broadcast_message ?? '');
+          }
+          if (!gpsPenaltyDirtyRef.current) {
+            setGpsPenaltyInput(String(loadedSettings.gps_penalty_minutes ?? 10));
+          }
         }
         setLastUpdatedAt(new Date().toISOString());
 
@@ -250,7 +297,7 @@ export default function AdminPage() {
         }
 
         setGpsEdits((prev) => {
-          const next: Record<string, { lat: string; lng: string }> = {};
+          const next: Record<string, { lat: string; lng: string; alt: string }> = {};
           for (const b of loadedBeacons) {
             if (dirtyGpsIdsRef.current.has(b.id) && prev[b.id]) {
               next[b.id] = prev[b.id];
@@ -258,6 +305,7 @@ export default function AdminPage() {
               next[b.id] = {
                 lat: b.latitude != null ? String(b.latitude) : '',
                 lng: b.longitude != null ? String(b.longitude) : '',
+                alt: b.altitude != null ? String(b.altitude) : '',
               };
             }
           }
@@ -271,6 +319,18 @@ export default function AdminPage() {
               next[c.id] = prev[c.id];
             } else {
               next[c.id] = c.content;
+            }
+          }
+          return next;
+        });
+
+        setClueCategoryEdits((prev) => {
+          const next: Record<string, ClueCategory> = {};
+          for (const c of loadedClues) {
+            if (dirtyClueIdsRef.current.has(c.id) && prev[c.id] !== undefined) {
+              next[c.id] = prev[c.id];
+            } else {
+              next[c.id] = c.category === 'zone' ? 'zone' : 'detail';
             }
           }
           return next;
@@ -350,40 +410,45 @@ export default function AdminPage() {
     }
   };
 
-  // --- CONTRÔLE GLOBAL DE LA PARTIE ---
-  const handleSetGameStatus = async (nextStatus: GameStatus) => {
-    if (nextStatus === gameState.status) return;
+  // --- CONTRÔLE GLOBAL DE LA PARTIE (CYCLE UNIFIÉ) ---
+  const handleSetGamePhase = async (nextPhase: GamePhase, warnings?: string[]) => {
+    if (nextPhase === 'running' && warnings && warnings.length > 0) {
+      const ok = window.confirm(
+        `Certains points de préparation ne sont pas verts :\n\n• ${warnings.join('\n• ')}\n\nLancer la course quand même ?`
+      );
+      if (!ok) return;
+    }
+    if (nextPhase === 'finished') {
+      const ok = window.confirm(
+        'Clôturer définitivement le rallye ? Les scans seront bloqués pour toutes les équipes.'
+      );
+      if (!ok) return;
+    }
+
     setUpdatingGameStatus(true);
     setStatusMsg(null);
-
     try {
       const res = await fetch('/api/admin', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'set_game_status', status: nextStatus }),
+        body: JSON.stringify({ action: 'set_game_phase', phase: nextPhase }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        notify(data.error || "Impossible de modifier l'état de la partie.", 'error');
+        notify(data.error || 'Impossible de changer la phase de la partie.', 'error');
         return;
       }
       if (data.gameState) {
         setGameState(data.gameState as GameState);
       }
-      if (typeof data.isStarted === 'boolean' || typeof data.registrationsOpen === 'boolean') {
-        setGameSettings((prev) => ({
-          ...prev,
-          is_started: typeof data.isStarted === 'boolean' ? data.isStarted : prev.is_started,
-          registrations_open:
-            typeof data.registrationsOpen === 'boolean'
-              ? data.registrationsOpen
-              : prev.registrations_open,
-        }));
+      if (data.gameSettings) {
+        setGameSettings((prev) => ({ ...prev, ...(data.gameSettings as Partial<GameSettings>) }));
       }
-      const label = GAME_STATUS_OPTIONS.find((o) => o.value === nextStatus)?.label ?? nextStatus;
-      notify(`État de la partie défini sur : ${label}.`, 'success');
+      const label = GAME_PHASE_STEPS.find((o) => o.value === nextPhase)?.label ?? nextPhase;
+      notify(`Phase de la partie : ${label}.`, 'success');
+      await fetchAdminData({ silent: true });
     } catch {
-      notify("Erreur réseau lors du changement d'état.", 'error');
+      notify('Erreur réseau lors du changement de phase.', 'error');
     } finally {
       setUpdatingGameStatus(false);
     }
@@ -391,9 +456,14 @@ export default function AdminPage() {
 
   const handleUpdateGameSettings = async (
     payload: {
+      phase?: GamePhase;
       isStarted?: boolean;
       registrationsOpen?: boolean;
       plannedStartTime?: string | null;
+      plannedEndTime?: string | null;
+      allowReverse?: boolean;
+      broadcastMessage?: string | null;
+      gpsPenaltyMinutes?: number;
     },
     successMessage: string
   ) => {
@@ -410,7 +480,7 @@ export default function AdminPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        notify(data.error || 'Impossible de mettre à jour les paramètres du lobby.', 'error');
+        notify(data.error || 'Impossible de mettre à jour les paramètres.', 'error');
         return;
       }
       if (data.gameSettings) {
@@ -420,15 +490,61 @@ export default function AdminPage() {
           plannedStartDirtyRef.current = false;
           setPlannedStartInput(toLocalDateTimeInput(nextSettings.planned_start_time));
         }
+        if ('plannedEndTime' in payload) {
+          plannedEndDirtyRef.current = false;
+          setPlannedEndInput(toLocalDateTimeInput(nextSettings.planned_end_time ?? null));
+        }
+        if ('broadcastMessage' in payload) {
+          broadcastDirtyRef.current = false;
+          setBroadcastInput(nextSettings.broadcast_message ?? '');
+        }
+        if ('gpsPenaltyMinutes' in payload) {
+          gpsPenaltyDirtyRef.current = false;
+          setGpsPenaltyInput(String(nextSettings.gps_penalty_minutes ?? 10));
+        }
       }
       if (data.gameState) {
         setGameState(data.gameState as GameState);
       }
       notify(successMessage, 'success');
     } catch {
-      notify('Erreur réseau lors de la mise à jour du lobby.', 'error');
+      notify('Erreur réseau lors de la mise à jour des paramètres.', 'error');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleConfirmGpsAlert = async (scanId: string, confirmed: boolean) => {
+    const defaultPen = gameSettings.gps_penalty_minutes ?? 10;
+    setUpdatingAlertId(scanId);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'confirm_gps_alert',
+          scanId,
+          confirmed,
+          penaltyMinutes: confirmed ? defaultPen : 0,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || 'Impossible de mettre à jour la pénalité GPS.', 'error');
+        return;
+      }
+      notify(
+        confirmed
+          ? `Alerte GPS confirmée : +${data.penaltyMinutes} min ajoutées au chrono.`
+          : 'Pénalité GPS annulée.',
+        'success'
+      );
+      await fetchAdminData({ silent: true });
+    } catch {
+      notify('Erreur réseau lors de la mise à jour de l’alerte GPS.', 'error');
+    } finally {
+      setUpdatingAlertId(null);
     }
   };
 
@@ -533,6 +649,8 @@ export default function AdminPage() {
           name: newBeaconName.trim(),
           latitude: newBeaconLat.trim() === '' ? null : Number(newBeaconLat),
           longitude: newBeaconLng.trim() === '' ? null : Number(newBeaconLng),
+          altitude: newBeaconAlt.trim() === '' ? null : Number(newBeaconAlt),
+          isArrival: false,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -544,15 +662,103 @@ export default function AdminPage() {
       setNewBeaconName('');
       setNewBeaconLat('');
       setNewBeaconLng('');
+      setNewBeaconAlt('');
       setMapMode({ type: 'view' });
       setSelectedBeaconId(data.beacon.id);
       setExpandedBeaconIds((prev) => ({ ...prev, [data.beacon.id]: true }));
-      notify(`Balise « ${data.beacon.name} » ajoutée.`, 'success');
+      notify(`Balise « ${data.beacon.name} » ajoutée à la boucle.`, 'success');
       await fetchAdminData();
     } catch {
       notify('Erreur réseau lors de la création de la balise.', 'error');
     } finally {
       setCreatingBeacon(false);
+    }
+  };
+
+  const handleCreateArrivalBeacon = async () => {
+    setCreatingArrival(true);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'create_beacon',
+          name: 'Arrivée — Le Fût',
+          isArrival: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || 'Impossible de créer la balise Arrivée.', 'error');
+        return;
+      }
+      setExpandedBeaconIds((prev) => ({ ...prev, [data.beacon.id]: true }));
+      notify('Balise Arrivée (Fût) créée — cachée sur la carte joueur, scannable à tout moment.', 'success');
+      await fetchAdminData();
+    } catch {
+      notify('Erreur réseau lors de la création de la balise Arrivée.', 'error');
+    } finally {
+      setCreatingArrival(false);
+    }
+  };
+
+  const handleToggleStartPoint = async (beacon: AdminBeacon) => {
+    setTogglingStartId(beacon.id);
+    setStatusMsg(null);
+    try {
+      const nextVal = !beacon.is_start_point;
+      const res = await fetch('/api/admin', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'update_beacon',
+          id: beacon.id,
+          isStartPoint: nextVal,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || 'Impossible de modifier le point de départ.', 'error');
+        return;
+      }
+      notify(
+        nextVal
+          ? `« ${beacon.name} » marquée comme point de départ de secteur.`
+          : `« ${beacon.name} » retirée des points de départ.`,
+        'success'
+      );
+      await fetchAdminData({ silent: true });
+    } catch {
+      notify('Erreur réseau lors de la modification du point de départ.', 'error');
+    } finally {
+      setTogglingStartId(null);
+    }
+  };
+
+  const handleReorderBeacon = async (beaconId: string, direction: 'up' | 'down') => {
+    setReorderingBeaconId(beaconId);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reorder_beacon',
+          id: beaconId,
+          direction,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || 'Réordonnancement de la boucle impossible.', 'error');
+        return;
+      }
+      notify('Ordre de la boucle mis à jour.', 'success');
+      await fetchAdminData({ silent: true });
+    } catch {
+      notify('Erreur réseau lors du réordonnancement de la boucle.', 'error');
+    } finally {
+      setReorderingBeaconId(null);
     }
   };
 
@@ -584,7 +790,7 @@ export default function AdminPage() {
     setDirtyGpsIds((prev) => ({ ...prev, [beaconId]: true }));
     setGpsEdits((prev) => ({
       ...prev,
-      [beaconId]: { lat: String(lat), lng: String(lng) },
+      [beaconId]: { lat: String(lat), lng: String(lng), alt: prev[beaconId]?.alt ?? '' },
     }));
   }, []);
 
@@ -599,6 +805,7 @@ export default function AdminPage() {
           [beaconId]: {
             lat: original.latitude != null ? String(original.latitude) : '',
             lng: original.longitude != null ? String(original.longitude) : '',
+            alt: original.altitude != null ? String(original.altitude) : '',
           },
         }));
       }
@@ -612,15 +819,17 @@ export default function AdminPage() {
   }, []);
 
   const handleSaveBeaconGps = async (beaconId: string) => {
-    const coords = gpsEdits[beaconId] || { lat: '', lng: '' };
+    const coords = gpsEdits[beaconId] || { lat: '', lng: '', alt: '' };
     const latitude = coords.lat.trim() === '' ? null : Number(coords.lat);
     const longitude = coords.lng.trim() === '' ? null : Number(coords.lng);
+    const altitude = coords.alt.trim() === '' ? null : Number(coords.alt);
 
     if (
       (latitude !== null && Number.isNaN(latitude)) ||
-      (longitude !== null && Number.isNaN(longitude))
+      (longitude !== null && Number.isNaN(longitude)) ||
+      (altitude !== null && Number.isNaN(altitude))
     ) {
-      notify('Coordonnées GPS invalides.', 'error');
+      notify('Coordonnées GPS ou altitude invalides.', 'error');
       return;
     }
 
@@ -634,6 +843,7 @@ export default function AdminPage() {
           id: beaconId,
           latitude,
           longitude,
+          altitude,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -685,6 +895,10 @@ export default function AdminPage() {
       async (pos) => {
         const latitude = Number(pos.coords.latitude.toFixed(6));
         const longitude = Number(pos.coords.longitude.toFixed(6));
+        const altitude =
+          typeof pos.coords.altitude === 'number' && Number.isFinite(pos.coords.altitude)
+            ? Math.round(pos.coords.altitude)
+            : beacon.altitude ?? null;
         const accuracy = Math.round(pos.coords.accuracy);
         setCalibrationInfo((prev) => ({ ...prev, [beacon.id]: accuracy }));
 
@@ -697,6 +911,7 @@ export default function AdminPage() {
               id: beacon.id,
               latitude,
               longitude,
+              altitude,
             }),
           });
           if (res.ok) {
@@ -774,6 +989,7 @@ export default function AdminPage() {
         body: JSON.stringify({
           action: 'create_clue',
           content: newClueContent.trim(),
+          category: newClueCategory,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -793,6 +1009,7 @@ export default function AdminPage() {
 
   const handleSaveClue = async (clueId: string, stepNumber: number) => {
     const content = (clueEdits[clueId] || '').trim();
+    const category = clueCategoryEdits[clueId] ?? 'detail';
     if (!content) return;
 
     try {
@@ -803,6 +1020,7 @@ export default function AdminPage() {
           action: 'update_clue',
           id: clueId,
           content,
+          category,
         }),
       });
       if (res.ok) {
@@ -907,7 +1125,7 @@ export default function AdminPage() {
         return;
       }
       notify(
-        `Parcours uniques générés pour ${plural(Number(data.teamsCount ?? 0), 'équipe')} sur ${plural(Number(data.beaconsCount ?? 0), 'balise')}.`,
+        `Parcours en boucle générés pour ${plural(Number(data.teamsCount ?? 0), 'équipe')} sur ${plural(Number(data.beaconsCount ?? 0), 'balise')} (${data.flowsCount ?? 1} flux ${data.allowReverse ? 'horaire + anti-horaire' : 'horaire uniquement'}).`,
         'success'
       );
       await fetchAdminData();
@@ -915,6 +1133,44 @@ export default function AdminPage() {
       notify('Erreur réseau lors de la génération des parcours.', 'error');
     } finally {
       setGeneratingRoutes(false);
+    }
+  };
+
+  const handleSkipBeacon = async (team: AdminTeam, activeBeaconName?: string) => {
+    const targetLabel = activeBeaconName ? `« ${activeBeaconName} »` : 'la balise actuelle';
+    if (
+      !window.confirm(
+        `Remontée fermée : déplacer ${targetLabel} en fin de parcours pour « ${team.name} » ?\n\nAucun indice ne sera débloqué gratuitement.`
+      )
+    ) {
+      return;
+    }
+
+    setSkippingTeamId(team.id);
+    setStatusMsg(null);
+    try {
+      const res = await fetch('/api/admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'skip_current_beacon',
+          teamId: team.id,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        notify(data.error || 'Déplacement impossible.', 'error');
+        return;
+      }
+      notify(
+        `« ${data.skippedBeaconName} » reportée en fin de parcours pour « ${team.name} » → nouvelle cible : ${data.nextBeaconName}.`,
+        'success'
+      );
+      await fetchAdminData();
+    } catch {
+      notify('Erreur réseau lors du report de balise.', 'error');
+    } finally {
+      setSkippingTeamId(null);
     }
   };
 
@@ -1110,22 +1366,151 @@ export default function AdminPage() {
   const gameGpsAlerts = gpsAlerts.filter((a) => !testTeamIds.has(a.team_id));
   const testGpsAlerts = gpsAlerts.filter((a) => testTeamIds.has(a.team_id));
 
-  const outOfZoneCount = beacons.filter((b) => {
+  const courseBeacons = beacons.filter((b) => !b.is_arrival);
+  const arrivalBeacon = beacons.find((b) => Boolean(b.is_arrival)) ?? null;
+  const startPointsCount = courseBeacons.filter((b) => Boolean(b.is_start_point)).length;
+  const unassignedGameTeamsCount = gameTeams.filter(
+    (t) => !Array.isArray(t.beacon_order) || t.beacon_order.length === 0
+  ).length;
+  const missingGpsCourseBeacons = courseBeacons.filter(
+    (b) => !getBeaconZoneStatus(b.latitude, b.longitude).hasCoords
+  ).length;
+
+  const outOfZoneCount = courseBeacons.filter((b) => {
     const z = getBeaconZoneStatus(b.latitude, b.longitude);
     return z.hasCoords && !z.inZone;
   }).length;
 
-  const canGenerateRoutes = gameState.status !== 'running' && scansCount === 0;
-  const startDistribution = beacons
+  const currentPhase: GamePhase =
+    gameSettings.phase ??
+    (gameState.status === 'finished'
+      ? 'finished'
+      : gameSettings.is_started || gameState.status === 'running'
+        ? 'running'
+        : gameSettings.registrations_open
+          ? 'lobby'
+          : 'preparation');
+
+  const canGenerateRoutes = currentPhase !== 'running' && scansCount === 0;
+  const orderedCourseIds = courseBeacons.map((b) => b.id);
+
+  const startDistribution = courseBeacons
     .map((b) => {
-      const count = gameTeams.filter(
+      const startingTeams = gameTeams.filter(
         (t) => Array.isArray(t.beacon_order) && t.beacon_order[0] === b.id
-      ).length;
-      return { id: b.id, name: b.name, count };
+      );
+      let cw = 0;
+      let ccw = 0;
+      for (const t of startingTeams) {
+        const dir = detectRouteDirection(orderedCourseIds, t.beacon_order);
+        if (dir === -1) ccw += 1;
+        else cw += 1;
+      }
+      return { id: b.id, name: b.name, count: startingTeams.length, cw, ccw };
     })
     .filter((item) => item.count > 0);
 
-  const tabs: Array<{ id: AdminTab; label: string; badge?: number; icon: React.ReactNode }> = [
+  const arrivedTeamsCount = gameTeams.filter((t) => Boolean(t.finished_at)).length;
+
+  const readinessChecks: Array<{
+    id: string;
+    label: string;
+    detail: string;
+    ok: boolean;
+    severity: 'critical' | 'warning';
+    tab?: AdminTab;
+  }> = [
+    {
+      id: 'arrival',
+      label: 'Balise Arrivée (Fût) créée',
+      detail: arrivalBeacon ? arrivalBeacon.name : 'Manquante (onglet Balises)',
+      ok: Boolean(arrivalBeacon),
+      severity: 'critical',
+      tab: 'beacons',
+    },
+    {
+      id: 'gps',
+      label: 'Balises de parcours avec GPS en zone San Sicario',
+      detail:
+        courseBeacons.length === 0
+          ? 'Aucune balise de parcours'
+          : missingGpsCourseBeacons > 0 || outOfZoneCount > 0
+            ? `${missingGpsCourseBeacons} sans GPS, ${outOfZoneCount} hors zone`
+            : `${plural(courseBeacons.length, 'balise')} OK`,
+      ok: courseBeacons.length > 0 && missingGpsCourseBeacons === 0 && outOfZoneCount === 0,
+      severity: 'critical',
+      tab: 'beacons',
+    },
+    {
+      id: 'starts',
+      label: '4 points de départ équitables sur la boucle',
+      detail:
+        startPointsCount === 4
+          ? '4/4 départs sélectionnés'
+          : `${startPointsCount}/4 sélectionnés (fallback auto sinon)`,
+      ok: startPointsCount === 4 || (courseBeacons.length < 4 && startPointsCount === courseBeacons.length && courseBeacons.length > 0),
+      severity: 'warning',
+      tab: 'beacons',
+    },
+    {
+      id: 'clues',
+      label: "Nombre d'indices ≥ balises de parcours",
+      detail: `${clues.length} indices / ${courseBeacons.length} balises`,
+      ok: courseBeacons.length > 0 && clues.length >= courseBeacons.length,
+      severity: 'critical',
+      tab: 'clues',
+    },
+    {
+      id: 'routes',
+      label: 'Toutes les équipes du jeu ont un parcours',
+      detail:
+        gameTeams.length === 0
+          ? 'Aucune équipe inscrite'
+          : unassignedGameTeamsCount === 0
+            ? `${plural(gameTeams.length, 'équipe prête', 'équipes prêtes')}`
+            : `${plural(unassignedGameTeamsCount, 'équipe')} sans parcours`,
+      ok: gameTeams.length > 0 && unassignedGameTeamsCount === 0,
+      severity: 'critical',
+      tab: 'teams',
+    },
+    {
+      id: 'clean_scans',
+      label: "Aucun scan d'équipe du jeu avant départ",
+      detail: scansCount === 0 ? '0 scan' : `${plural(scansCount, 'scan')} présent(s)`,
+      ok: scansCount === 0,
+      severity: 'critical',
+    },
+    {
+      id: 'test_team',
+      label: 'Scan de vérification effectué (équipe test)',
+      detail: testScansCount > 0 ? `${plural(testScansCount, 'scan test', 'scans test')}` : 'Non testé',
+      ok: testScansCount > 0,
+      severity: 'warning',
+      tab: 'teams',
+    },
+    {
+      id: 'schedule',
+      label: 'Horaires (départ & fin prévus) renseignés',
+      detail:
+        gameSettings.planned_start_time && gameSettings.planned_end_time
+          ? `${formatTimeShortFR(gameSettings.planned_start_time)} → ${formatTimeShortFR(gameSettings.planned_end_time)}`
+          : 'Optionnel mais recommandé',
+      ok: Boolean(gameSettings.planned_start_time && gameSettings.planned_end_time),
+      severity: 'warning',
+    },
+  ];
+
+  const criticalReadinessWarnings = readinessChecks
+    .filter((c) => c.severity === 'critical' && !c.ok)
+    .map((c) => `${c.label} (${c.detail})`);
+
+  const tabs: Array<{
+    id: AdminTab;
+    label: string;
+    badge?: number;
+    warnBadge?: number;
+    icon: React.ReactNode;
+  }> = [
     {
       id: 'live',
       label: 'Live',
@@ -1135,7 +1520,7 @@ export default function AdminPage() {
     {
       id: 'beacons',
       label: 'Balises',
-      badge: beacons.length,
+      badge: courseBeacons.length,
       icon: <MapPinIcon size={15} />,
     },
     {
@@ -1148,14 +1533,10 @@ export default function AdminPage() {
       id: 'teams',
       label: 'Équipes',
       badge: gameTeams.length,
+      warnBadge: unassignedGameTeamsCount > 0 ? unassignedGameTeamsCount : undefined,
       icon: <UsersIcon size={15} />,
     },
   ];
-
-  const completedTeamsCount = gameTeams.filter((t) => {
-    const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
-    return total > 0 && t.current_step >= total;
-  }).length;
 
   return (
     <div className="min-h-dvh bg-slate-950 text-white pb-[max(4rem,env(safe-area-inset-bottom))] print:min-h-0 print:bg-white print:pb-0">
@@ -1191,13 +1572,10 @@ export default function AdminPage() {
                   <span className="hidden sm:inline">Admin — Rallye des Neiges</span>
                 </h1>
                 <p className="text-[11px] text-slate-400 tabular-nums">
-                  {plural(beacons.length, 'balise')} • {plural(clues.length, 'indice')} •{' '}
+                  {plural(courseBeacons.length, 'balise')} • {plural(clues.length, 'indice')} •{' '}
                   {plural(gameTeams.length, 'équipe')}
                   {testTeams.length > 0 && (
-                    <span className="text-indigo-300">
-                      {' '}
-                      (+{testTeams.length} test)
-                    </span>
+                    <span className="text-indigo-300"> (+{testTeams.length} test)</span>
                   )}
                   {lastUpdatedAt && (
                     <span className="hidden sm:inline">
@@ -1225,8 +1603,7 @@ export default function AdminPage() {
                     autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
                   }`}
                 />
-                <span className="tabular-nums">{autoRefresh ? 'Live 18s' : 'Pause'}
-                </span>
+                <span className="tabular-nums">{autoRefresh ? 'Live 18s' : 'Pause'}</span>
               </button>
               <button
                 type="button"
@@ -1250,10 +1627,7 @@ export default function AdminPage() {
           </div>
 
           {/* Onglets de navigation */}
-          <nav
-            aria-label="Sections administration"
-            className="grid grid-cols-4 gap-1"
-          >
+          <nav aria-label="Sections administration" className="grid grid-cols-4 gap-1">
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
               return (
@@ -1261,7 +1635,7 @@ export default function AdminPage() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`min-h-[44px] px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-bold border transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                  className={`relative min-h-[44px] px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-bold border transition flex items-center justify-center gap-1 whitespace-nowrap ${
                     isActive
                       ? 'bg-blue-600 text-white border-blue-500'
                       : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
@@ -1269,18 +1643,27 @@ export default function AdminPage() {
                 >
                   <span className="shrink-0">{tab.icon}</span>
                   <span>{tab.label}</span>
-                  {tab.badge !== undefined && (
+                  {tab.warnBadge !== undefined ? (
                     <span
-                      className={`hidden sm:inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
-                        tab.id === 'live' && gpsAlerts.length > 0
-                          ? 'bg-amber-500/25 text-amber-200'
-                          : isActive
-                            ? 'bg-white/20 text-white'
-                            : 'bg-slate-800 text-slate-300'
-                      }`}
+                      title={`${plural(tab.warnBadge, 'équipe')} sans parcours`}
+                      className="inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums bg-amber-500 text-slate-950"
                     >
-                      {tab.badge}
+                      !{tab.warnBadge}
                     </span>
+                  ) : (
+                    tab.badge !== undefined && (
+                      <span
+                        className={`hidden sm:inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                          tab.id === 'live' && gameGpsAlerts.length > 0
+                            ? 'bg-amber-500/25 text-amber-200'
+                            : isActive
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-800 text-slate-300'
+                        }`}
+                      >
+                        {tab.badge}
+                      </span>
+                    )
                   )}
                 </button>
               );
@@ -1337,18 +1720,22 @@ export default function AdminPage() {
                 <p className="text-2xl font-extrabold text-white mt-1 tabular-nums">
                   {gameTeams.length}
                 </p>
-                {testTeams.length > 0 && (
+                {unassignedGameTeamsCount > 0 ? (
+                  <p className="text-[10px] text-amber-300 font-bold mt-0.5 tabular-nums">
+                    {unassignedGameTeamsCount} sans parcours
+                  </p>
+                ) : testTeams.length > 0 ? (
                   <p className="text-[10px] text-indigo-300 font-medium mt-0.5 tabular-nums">
                     +{plural(testTeams.length, 'équipe test', 'équipes test')}
                   </p>
-                )}
+                ) : null}
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
-                  Terminées
+                  Arrivées (Fût)
                 </p>
                 <p className="text-2xl font-extrabold text-emerald-400 mt-1 tabular-nums">
-                  {completedTeamsCount}
+                  {arrivedTeamsCount}
                 </p>
               </div>
               <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
@@ -1383,73 +1770,167 @@ export default function AdminPage() {
               </div>
             </div>
 
-            {/* Salle d'attente & Départ (game_settings) */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-bold flex items-center gap-2">
-                    <ClockIcon size={17} className="text-blue-400" />
-                    Salle d&apos;attente &amp; Départ
-                  </h2>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Le jeu ne démarre jamais seul à la fin du chrono : seul ton clic libère la
-                    carte pour toutes les équipes.
-                  </p>
-                </div>
-                <div className="flex items-center gap-2">
+            {/* Panneau « Prêt à lancer ? » (visible avant le top départ) */}
+            {(currentPhase === 'preparation' || currentPhase === 'lobby') && (
+              <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold flex items-center gap-2">
+                      <CheckCircleIcon
+                        size={17}
+                        className={
+                          criticalReadinessWarnings.length === 0
+                            ? 'text-emerald-400'
+                            : 'text-amber-400'
+                        }
+                      />
+                      Prêt à lancer ?
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      {criticalReadinessWarnings.length === 0
+                        ? 'Tous les voyants critiques sont au vert.'
+                        : `${plural(criticalReadinessWarnings.length, 'point critique', 'points critiques')} à vérifier avant le départ.`}
+                    </p>
+                  </div>
                   <span
-                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full border ${
-                      gameSettings.is_started
+                    className={`text-[11px] font-bold px-2.5 py-1 rounded-full border tabular-nums ${
+                      criticalReadinessWarnings.length === 0
                         ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                         : 'bg-amber-500/15 text-amber-300 border-amber-500/40'
                     }`}
                   >
-                    {gameSettings.is_started ? 'Course lancée' : 'Lobby actif'}
+                    {readinessChecks.filter((c) => c.ok).length}/{readinessChecks.length}
                   </span>
-                  <Link
-                    href="/lobby"
-                    className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center"
-                  >
-                    Voir lobby
-                  </Link>
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {readinessChecks.map((check) => {
+                    const icon = check.ok ? '✅' : check.severity === 'critical' ? '❌' : '⚠️';
+                    return (
+                      <div
+                        key={check.id}
+                        className={`rounded-xl px-3 py-2.5 border text-xs flex items-center justify-between gap-2 ${
+                          check.ok
+                            ? 'bg-slate-950/70 border-slate-800 text-slate-300'
+                            : check.severity === 'critical'
+                              ? 'bg-red-950/30 border-red-500/35 text-red-200'
+                              : 'bg-amber-950/25 border-amber-500/30 text-amber-200'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="font-bold leading-snug">
+                            <span className="mr-1.5">{icon}</span>
+                            {check.label}
+                          </p>
+                          <p className="text-[11px] opacity-80 mt-0.5 truncate">{check.detail}</p>
+                        </div>
+                        {!check.ok && check.tab && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab(check.tab!)}
+                            className="shrink-0 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold"
+                          >
+                            Corriger
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {/* CYCLE DE VIE UNIFIÉ : Préparation → Lobby ouvert → En course → Terminé */}
+            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold flex items-center gap-2">
+                    <FlagIcon size={17} className="text-blue-400" />
+                    Pilotage de la partie
+                  </h2>
+                  <p className="text-xs text-slate-400 mt-0.5">
+                    Enchaînement unique : Préparation → Lobby ouvert → En course → Terminé.
+                  </p>
+                </div>
+                <Link
+                  href="/lobby?preview=1"
+                  className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1.5"
+                >
+                  <EyeIcon size={14} /> Aperçu lobby
+                </Link>
               </div>
 
+              {/* Stepper 4 étapes */}
+              <div className="grid grid-cols-4 gap-1.5">
+                {GAME_PHASE_STEPS.map((step, idx) => {
+                  const isActive = currentPhase === step.value;
+                  return (
+                    <button
+                      key={step.value}
+                      type="button"
+                      disabled={updatingGameStatus}
+                      onClick={() =>
+                        void handleSetGamePhase(
+                          step.value,
+                          step.value === 'running' ? criticalReadinessWarnings : undefined
+                        )
+                      }
+                      className={`min-h-[46px] px-2 rounded-xl text-[11px] sm:text-xs font-bold border transition disabled:opacity-50 flex flex-col items-center justify-center ${
+                        isActive
+                          ? step.activeClass
+                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-600'
+                      }`}
+                    >
+                      <span className="text-[9px] opacity-75 tabular-nums">{idx + 1}/4</span>
+                      <span className="sm:hidden">{step.shortLabel}</span>
+                      <span className="hidden sm:inline">{step.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Bouton d'action principal vers l'étape suivante + override inscriptions */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                {gameState.status === 'finished' ? (
-                  <div className="min-h-[48px] px-4 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold flex items-center justify-center">
-                    Partie terminée
-                  </div>
-                ) : gameSettings.is_started ? (
+                {currentPhase === 'preparation' && (
                   <button
                     type="button"
-                    disabled={savingSettings}
-                    onClick={() =>
-                      void handleUpdateGameSettings(
-                        { isStarted: false },
-                        'Jeu remis en attente : les équipes hors test sont redirigées vers le lobby.'
-                      )
-                    }
+                    disabled={updatingGameStatus}
+                    onClick={() => void handleSetGamePhase('lobby')}
                     className="min-h-[48px] px-4 rounded-xl bg-amber-600 hover:bg-amber-500 disabled:opacity-60 text-white text-sm font-bold transition flex items-center justify-center gap-2"
                   >
                     <ClockIcon size={16} />
-                    Mettre en attente / pause
+                    Ouvrir le lobby &amp; inscriptions
                   </button>
-                ) : (
+                )}
+                {currentPhase === 'lobby' && (
                   <button
                     type="button"
-                    disabled={savingSettings}
-                    onClick={() =>
-                      void handleUpdateGameSettings(
-                        { isStarted: true },
-                        'Top départ envoyé : toutes les équipes accèdent désormais à la carte.'
-                      )
-                    }
+                    disabled={updatingGameStatus}
+                    onClick={() => void handleSetGamePhase('running', criticalReadinessWarnings)}
                     className="min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-bold transition flex items-center justify-center gap-2"
                   >
                     <FlagIcon size={16} />
-                    Lancer le jeu maintenant
+                    {criticalReadinessWarnings.length === 0
+                      ? 'Lancer la course maintenant'
+                      : 'Lancer la course (vérifier)'}
                   </button>
+                )}
+                {currentPhase === 'running' && (
+                  <button
+                    type="button"
+                    disabled={updatingGameStatus}
+                    onClick={() => void handleSetGamePhase('finished')}
+                    className="min-h-[48px] px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-sm font-bold transition flex items-center justify-center gap-2"
+                  >
+                    <TrophyIcon size={16} />
+                    Clôturer le rallye (Terminé)
+                  </button>
+                )}
+                {currentPhase === 'finished' && (
+                  <div className="min-h-[48px] px-4 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold flex items-center justify-center gap-2">
+                    <TrophyIcon size={16} className="text-amber-400" />
+                    Rallye clôturé
+                  </div>
                 )}
 
                 <button
@@ -1460,8 +1941,8 @@ export default function AdminPage() {
                     void handleUpdateGameSettings(
                       { registrationsOpen: nextOpen },
                       nextOpen
-                        ? 'Inscriptions rouvertes pour les nouvelles équipes.'
-                        : 'Inscriptions fermées : aucune nouvelle équipe ne peut être créée.'
+                        ? 'Inscriptions rouvertes.'
+                        : 'Inscriptions fermées.'
                     );
                   }}
                   className={`min-h-[48px] px-4 rounded-xl border text-sm font-bold transition disabled:opacity-60 flex items-center justify-center gap-2 ${
@@ -1477,94 +1958,201 @@ export default function AdminPage() {
                 </button>
               </div>
 
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3.5 space-y-2">
-                <label
-                  htmlFor="planned-start-input"
-                  className="block text-[11px] uppercase tracking-wider font-semibold text-slate-400"
-                >
-                  Heure de départ prévue (indicative)
-                </label>
-                <div className="flex flex-col sm:flex-row gap-2">
+              {/* Horaires (départ & fin) + Pénalité GPS */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                  <label
+                    htmlFor="planned-start-input"
+                    className="block text-[11px] uppercase tracking-wider font-semibold text-slate-400"
+                  >
+                    Départ prévu (indicatif)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="planned-start-input"
+                      type="datetime-local"
+                      value={plannedStartInput}
+                      onChange={(e) => {
+                        plannedStartDirtyRef.current = true;
+                        setPlannedStartInput(e.target.value);
+                      }}
+                      className="flex-1 min-w-0 min-h-[42px] px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      onClick={() => {
+                        const iso = plannedStartInput
+                          ? fromLocalDateTimeInput(plannedStartInput)
+                          : null;
+                        if (plannedStartInput && !iso) {
+                          notify('Heure de départ invalide.', 'error');
+                          return;
+                        }
+                        void handleUpdateGameSettings(
+                          { plannedStartTime: iso },
+                          iso ? 'Heure de départ mise à jour.' : 'Heure de départ effacée.'
+                        );
+                      }}
+                      aria-label="Enregistrer heure de départ"
+                      className="min-h-[42px] px-3 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-xs font-bold shrink-0"
+                    >
+                      <SaveIcon size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                  <label
+                    htmlFor="planned-end-input"
+                    className="block text-[11px] uppercase tracking-wider font-semibold text-slate-400"
+                  >
+                    Heure de fin prévue (affichée en jeu)
+                  </label>
+                  <div className="flex gap-1.5">
+                    <input
+                      id="planned-end-input"
+                      type="datetime-local"
+                      value={plannedEndInput}
+                      onChange={(e) => {
+                        plannedEndDirtyRef.current = true;
+                        setPlannedEndInput(e.target.value);
+                      }}
+                      className="flex-1 min-w-0 min-h-[42px] px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-blue-500"
+                    />
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      onClick={() => {
+                        const iso = plannedEndInput
+                          ? fromLocalDateTimeInput(plannedEndInput)
+                          : null;
+                        if (plannedEndInput && !iso) {
+                          notify('Heure de fin invalide.', 'error');
+                          return;
+                        }
+                        void handleUpdateGameSettings(
+                          { plannedEndTime: iso },
+                          iso ? 'Heure de fin mise à jour.' : 'Heure de fin effacée.'
+                        );
+                      }}
+                      aria-label="Enregistrer heure de fin"
+                      className="min-h-[42px] px-3 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-xs font-bold shrink-0"
+                    >
+                      <SaveIcon size={14} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <label
+                    htmlFor="gps-penalty-input"
+                    className="block text-[11px] uppercase tracking-wider font-semibold text-slate-400"
+                  >
+                    Pénalité GPS par défaut (minutes)
+                  </label>
+                  <p className="text-[11px] text-slate-500">
+                    Appliquée uniquement si tu confirmes une alerte GPS (0 pénalité sur aide manuelle).
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
                   <input
-                    id="planned-start-input"
-                    type="datetime-local"
-                    value={plannedStartInput}
+                    id="gps-penalty-input"
+                    type="number"
+                    min={0}
+                    max={180}
+                    value={gpsPenaltyInput}
                     onChange={(e) => {
-                      plannedStartDirtyRef.current = true;
-                      setPlannedStartInput(e.target.value);
+                      gpsPenaltyDirtyRef.current = true;
+                      setGpsPenaltyInput(e.target.value);
                     }}
-                    className="flex-1 min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-sm text-white outline-none focus:border-blue-500"
+                    className="w-20 min-h-[40px] px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono text-white text-center outline-none focus:border-blue-500"
                   />
                   <button
                     type="button"
                     disabled={savingSettings}
                     onClick={() => {
-                      const iso = plannedStartInput ? fromLocalDateTimeInput(plannedStartInput) : null;
-                      if (plannedStartInput && !iso) {
-                        notify('Heure de départ invalide.', 'error');
+                      const mins = Number(gpsPenaltyInput);
+                      if (!Number.isInteger(mins) || mins < 0 || mins > 180) {
+                        notify('Saisis un entier entre 0 et 180 minutes.', 'error');
                         return;
                       }
                       void handleUpdateGameSettings(
-                        { plannedStartTime: iso },
-                        iso
-                          ? 'Heure de départ prévue mise à jour.'
-                          : 'Heure de départ prévue effacée.'
+                        { gpsPenaltyMinutes: mins },
+                        `Pénalité GPS par défaut réglée à +${mins} min.`
                       );
                     }}
-                    className="min-h-[44px] px-3.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-xs font-bold inline-flex items-center justify-center gap-1.5"
+                    className="min-h-[40px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold"
                   >
-                    <SaveIcon size={14} /> Enregistrer
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingSettings || (!plannedStartInput && !gameSettings.planned_start_time)}
-                    onClick={() =>
-                      void handleUpdateGameSettings(
-                        { plannedStartTime: null },
-                        'Heure de départ prévue effacée.'
-                      )
-                    }
-                    className="min-h-[44px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-xs font-semibold text-slate-300"
-                  >
-                    Effacer
+                    Enregistrer
                   </button>
                 </div>
               </div>
             </section>
 
-            {/* État global de la partie (séparé de la Zone Danger) */}
+            {/* Diffusion d'annonce en live (Broadcast) */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold">Statut global de la partie</h2>
-                <span className="text-xs text-slate-400">
-                  {gameState.status === 'running'
-                    ? 'Scans ouverts'
-                    : 'Scans bloqués'}
-                </span>
+              <div>
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <MegaphoneIcon size={17} className="text-orange-400" />
+                  Annonce diffusée à toutes les équipes
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  S&apos;affiche instantanément en bandeau sur le téléphone de toutes les équipes
+                  (remontée fermée, rappel d&apos;horaire, sécurité).
+                </p>
               </div>
-              <div className="grid grid-cols-3 gap-2">
-                {GAME_STATUS_OPTIONS.map((opt) => {
-                  const isActive = gameState.status === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      disabled={updatingGameStatus}
-                      onClick={() => void handleSetGameStatus(opt.value)}
-                      className={`min-h-[46px] px-3 rounded-xl text-xs sm:text-sm font-bold border transition disabled:opacity-60 ${
-                        isActive
-                          ? opt.activeClass
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-600'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  maxLength={280}
+                  value={broadcastInput}
+                  onChange={(e) => {
+                    broadcastDirtyRef.current = true;
+                    setBroadcastInput(e.target.value);
+                  }}
+                  placeholder="Ex : Télésiège Fraiteve fermé — retour au village pour 16h00."
+                  className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white outline-none focus:border-orange-500"
+                />
+                <button
+                  type="button"
+                  disabled={savingSettings || !broadcastInput.trim()}
+                  onClick={() =>
+                    void handleUpdateGameSettings(
+                      { broadcastMessage: broadcastInput.trim() },
+                      'Annonce diffusée à toutes les équipes.'
+                    )
+                  }
+                  className="min-h-[44px] px-4 rounded-xl bg-orange-600 hover:bg-orange-500 disabled:opacity-40 text-xs font-bold text-white shrink-0"
+                >
+                  Diffuser
+                </button>
+                {gameSettings.broadcast_message && (
+                  <button
+                    type="button"
+                    disabled={savingSettings}
+                    onClick={() =>
+                      void handleUpdateGameSettings(
+                        { broadcastMessage: null },
+                        'Annonce retirée.'
+                      )
+                    }
+                    className="min-h-[44px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 shrink-0"
+                  >
+                    Effacer
+                  </button>
+                )}
               </div>
+              {gameSettings.broadcast_message && (
+                <p className="text-xs text-orange-200 bg-orange-500/10 border border-orange-500/30 rounded-xl px-3 py-2">
+                  <strong>Active :</strong> {gameSettings.broadcast_message}
+                </p>
+              )}
             </section>
 
-            {/* Alertes GPS (équipes du jeu uniquement) */}
+            {/* Alertes GPS (équipes du jeu uniquement) avec confirmation pénalité */}
             {gameGpsAlerts.length > 0 && (
               <section className="bg-amber-950/35 border border-amber-500/40 rounded-2xl p-4 sm:p-5 space-y-3">
                 <div className="flex items-start gap-2.5">
@@ -1574,8 +2162,8 @@ export default function AdminPage() {
                       Alertes GPS à vérifier ({gameGpsAlerts.length})
                     </h2>
                     <p className="text-xs text-amber-200/75">
-                      Scans validés sans bloquer le joueur mais signalés (distance, précision ou
-                      horodatage).
+                      Confirme une alerte pour appliquer +{gameSettings.gps_penalty_minutes ?? 10}{' '}
+                      min au chrono final de l&apos;équipe.
                     </p>
                   </div>
                 </div>
@@ -1583,41 +2171,74 @@ export default function AdminPage() {
                   {gameGpsAlerts.map((alert) => (
                     <div
                       key={alert.id}
-                      className="bg-slate-950/90 border border-amber-500/25 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 text-xs"
+                      className="bg-slate-950/90 border border-amber-500/25 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                     >
-                      <div>
+                      <div className="min-w-0">
                         <span className="font-bold text-white">{alert.team_name}</span>{' '}
                         <span className="text-slate-400 tabular-nums">
-                          • Étape {alert.step_number ?? '?'} ({alert.beacon_name})
+                          • {alert.step_number ? `Étape ${alert.step_number}` : 'Arrivée'} (
+                          {alert.beacon_name}) •{' '}
+                          {new Date(alert.scanned_at).toLocaleTimeString('fr-FR', {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
                         </span>
                         <p className="text-amber-300 font-semibold mt-0.5 tabular-nums">
                           {alert.gps_alert_reason || 'Alerte GPS'}
                         </p>
                       </div>
-                      <span className="text-[11px] font-mono text-slate-400 tabular-nums shrink-0">
-                        {new Date(alert.scanned_at).toLocaleTimeString('fr-FR', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {alert.gps_alert_confirmed ? (
+                          <>
+                            <span className="px-2 py-1 rounded-lg bg-red-500/20 border border-red-500/40 text-red-200 font-bold tabular-nums">
+                              +{alert.penalty_minutes ?? 10} min
+                            </span>
+                            <button
+                              type="button"
+                              disabled={updatingAlertId === alert.id}
+                              onClick={() => void handleConfirmGpsAlert(alert.id, false)}
+                              className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                            >
+                              Annuler
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={updatingAlertId === alert.id}
+                            onClick={() => void handleConfirmGpsAlert(alert.id, true)}
+                            className="min-h-[36px] px-3 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold tabular-nums"
+                          >
+                            {updatingAlertId === alert.id
+                              ? '…'
+                              : `Confirmer (+${gameSettings.gps_penalty_minutes ?? 10} min)`}
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
               </section>
             )}
 
-            {/* Classement en direct (équipes du jeu uniquement) */}
+            {/* Classement en direct (Arrivées en tête par temps net, puis progression) */}
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
-                <h2 className="text-base font-bold tabular-nums">
-                  Classement en direct ({gameTeams.length})
-                </h2>
+                <div>
+                  <h2 className="text-base font-bold tabular-nums">
+                    Classement en direct ({gameTeams.length})
+                  </h2>
+                  <p className="text-[11px] text-slate-400">
+                    Arrivées validées par temps net (depuis top départ + pénalités), puis balises
+                    validées.
+                  </p>
+                </div>
                 <button
                   type="button"
                   onClick={() => setActiveTab('teams')}
-                  className="min-h-[44px] px-3 text-xs font-semibold text-blue-400 hover:text-blue-300"
+                  className="min-h-[44px] px-3 text-xs font-semibold text-blue-400 hover:text-blue-300 shrink-0"
                 >
-                  Gérer les équipes
+                  Gérer
                 </button>
               </div>
               {gameTeams.length === 0 ? (
@@ -1628,21 +2249,21 @@ export default function AdminPage() {
                 <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/80 overflow-hidden">
                   {gameTeams.map((t, idx) => {
                     const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
-                    const isDone = total > 0 && t.current_step >= total;
+                    const arrived = Boolean(t.finished_at);
                     return (
                       <Link
                         key={t.id}
                         href={`/admin/teams/${t.id}`}
-                        className="min-h-[52px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-900/70 transition"
+                        className="min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-900/70 transition"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <span
                             className={`text-xs font-bold px-2 py-0.5 rounded-md border tabular-nums shrink-0 ${
-                              t.current_step > 0 && idx === 0
+                              (arrived || t.current_step > 0) && idx === 0
                                 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                                : t.current_step > 0 && idx === 1
+                                : (arrived || t.current_step > 0) && idx === 1
                                   ? 'bg-slate-400/20 text-slate-200 border-slate-400/40'
-                                  : t.current_step > 0 && idx === 2
+                                  : (arrived || t.current_step > 0) && idx === 2
                                     ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
                                     : 'bg-slate-900 text-slate-400 border-slate-700'
                             }`}
@@ -1650,27 +2271,43 @@ export default function AdminPage() {
                             #{idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <p className="text-sm font-bold text-white truncate">{t.name}</p>
+                            <p className="text-sm font-bold text-white truncate flex items-center gap-1.5">
+                              {arrived && <TrophyIcon size={14} className="text-emerald-400 shrink-0" />}
+                              <span className="truncate">{t.name}</span>
+                            </p>
                             <p className="text-[11px] text-slate-500 tabular-nums">
-                              {t.last_scan_at
-                                ? `Dernier scan à ${formatTimeShortFR(t.last_scan_at)}`
-                                : 'Aucun scan'}
+                              {arrived
+                                ? `Arrivée à ${formatTimeShortFR(t.finished_at)} • ${t.current_step}/${total} balises`
+                                : t.last_scan_at
+                                  ? `Dernier scan à ${formatTimeShortFR(t.last_scan_at)}`
+                                  : 'Aucun scan'}
+                              {(t.penalty_minutes ?? 0) > 0 && (
+                                <span className="ml-1.5 text-amber-400 font-bold">
+                                  (+{t.penalty_minutes}m pénalité)
+                                </span>
+                              )}
                             </p>
                           </div>
                         </div>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <span
-                            className={`text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums ${
-                              total === 0
-                                ? 'bg-slate-900 border-slate-700 text-slate-400'
-                                : isDone
-                                  ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
+                          {arrived ? (
+                            <span className="text-xs font-extrabold px-2.5 py-1 rounded-lg border bg-emerald-500/15 border-emerald-500/40 text-emerald-300 tabular-nums">
+                              {t.net_elapsed_ms != null
+                                ? formatDurationFR(t.net_elapsed_ms)
+                                : 'Arrivée'}
+                            </span>
+                          ) : (
+                            <span
+                              className={`text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums ${
+                                total === 0
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
                                   : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
-                            }`}
-                          >
-                            {total === 0 ? 'Attente' : `${t.current_step}/${total}`}
-                          </span>
+                              }`}
+                            >
+                              {total === 0 ? 'Sans parcours' : `${t.current_step}/${total}`}
+                            </span>
+                          )}
                           <ChevronRightIcon size={16} className="text-slate-600" />
                         </div>
                       </Link>
@@ -1709,17 +2346,17 @@ export default function AdminPage() {
           </div>
         )}
 
-        {/* ONGLET 2 : BALISES & QR */}
+        {/* ONGLET 2 : BALISES & QR (BOUCLE ORDONNÉE + 4 DÉPARTS + ARRIVÉE) */}
         {activeTab === 'beacons' && (
           <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold tabular-nums">
-                  Balises &amp; QR ({beacons.length})
+                  Boucle &amp; Balises ({courseBeacons.length} parcours{arrivalBeacon ? ' + 1 Arrivée' : ''})
                 </h2>
                 <p className="text-xs text-slate-400">
-                  Visualise toutes tes balises sur la carte, clique pour placer ou déplacer, et la
-                  vue s&apos;ajuste automatiquement.
+                  Ordonne ta boucle unique sur les pistes, marque 4 points de départ équitables
+                  (★ {startPointsCount}/4) et configure la balise Arrivée (Fût).
                 </p>
                 {outOfZoneCount > 0 && (
                   <p className="text-xs text-orange-300 mt-1 tabular-nums">
@@ -1757,7 +2394,7 @@ export default function AdminPage() {
               </div>
             </div>
 
-            {/* Carte interactive des balises (héros de l'onglet) */}
+            {/* Carte interactive des balises (avec tracé de boucle + départs + arrivée) */}
             <div ref={beaconsMapAnchorRef} className="scroll-mt-32">
               <AdminBeaconsMap
                 beacons={beacons}
@@ -1788,7 +2425,97 @@ export default function AdminPage() {
               />
             </div>
 
-            {/* Formulaire d'ajout de balise synchronisé avec la carte */}
+            {/* Section dédiée : BALISE ARRIVÉE (FÛT) */}
+            <div className="bg-purple-950/30 border border-purple-500/45 rounded-2xl p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-sm font-extrabold text-purple-100 flex items-center gap-2">
+                    <TrophyIcon size={16} className="text-amber-300" />
+                    Balise Arrivée — Le Fût
+                  </h3>
+                  <p className="text-xs text-purple-200/80 mt-0.5">
+                    Jamais affichée sur la carte joueur (trouvable uniquement via les indices).
+                    Scannable à tout moment pour arrêter le chrono !
+                  </p>
+                </div>
+                {!arrivalBeacon && (
+                  <button
+                    type="button"
+                    disabled={creatingArrival}
+                    onClick={() => void handleCreateArrivalBeacon()}
+                    className="min-h-[44px] px-4 bg-purple-600 hover:bg-purple-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    <PlusIcon size={14} />
+                    {creatingArrival ? 'Création…' : 'Créer la balise Arrivée'}
+                  </button>
+                )}
+              </div>
+
+              {arrivalBeacon && (
+                <div className="bg-slate-950 border border-purple-500/35 rounded-xl p-3.5 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-purple-600 text-white">
+                        FIN
+                      </span>
+                      <span className="font-bold text-sm text-white truncate">
+                        {arrivalBeacon.name}
+                      </span>
+                      {arrivalBeacon.latitude != null && arrivalBeacon.longitude != null ? (
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-emerald-500/15 text-emerald-300 border-emerald-500/40">
+                          GPS contrôle OK
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-slate-800 text-slate-300 border-slate-700">
+                          GPS optionnel
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyNfcUrl(arrivalBeacon)}
+                        className="min-h-[40px] px-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        {copiedId === arrivalBeacon.id ? (
+                          <>
+                            <CheckIcon size={13} className="text-emerald-400" /> Copié
+                          </>
+                        ) : (
+                          <>
+                            <CopyIcon size={13} /> NFC
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCalibrateBeaconGps(arrivalBeacon)}
+                        className="min-h-[40px] px-2.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                      >
+                        <LocateIcon size={13} /> Calibrer GPS
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setQrBeacon(arrivalBeacon)}
+                        className="min-h-[40px] px-3 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                      >
+                        <QrCodeIcon size={13} /> QR
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteBeacon(arrivalBeacon)}
+                        aria-label="Supprimer la balise Arrivée"
+                        className="min-h-[40px] min-w-[40px] bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 rounded-lg flex items-center justify-center"
+                      >
+                        <TrashIcon size={14} />
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Formulaire d'ajout de balise de boucle synchronisé avec la carte */}
             <form
               onSubmit={handleCreateBeacon}
               className={`bg-slate-950 border rounded-xl p-4 space-y-3 transition ${
@@ -1796,7 +2523,7 @@ export default function AdminPage() {
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-bold text-white">Ajouter une balise</h3>
+                <h3 className="text-sm font-bold text-white">Ajouter une balise à la boucle</h3>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
@@ -1835,7 +2562,7 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="block text-[11px] uppercase text-slate-400 mb-1">
                     Nom / Numéro *
@@ -1852,7 +2579,7 @@ export default function AdminPage() {
                 </div>
                 <div>
                   <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                    Latitude (optionnel)
+                    Latitude
                   </label>
                   <input
                     type="number"
@@ -1865,7 +2592,7 @@ export default function AdminPage() {
                 </div>
                 <div>
                   <label className="block text-[11px] uppercase text-slate-400 mb-1">
-                    Longitude (optionnel)
+                    Longitude
                   </label>
                   <input
                     type="number"
@@ -1876,6 +2603,19 @@ export default function AdminPage() {
                     className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
                   />
                 </div>
+                <div>
+                  <label className="block text-[11px] uppercase text-slate-400 mb-1">
+                    Altitude m (opt.)
+                  </label>
+                  <input
+                    type="number"
+                    step="1"
+                    value={newBeaconAlt}
+                    onChange={(e) => setNewBeaconAlt(e.target.value)}
+                    placeholder="2150"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
+                  />
+                </div>
               </div>
               <button
                 type="submit"
@@ -1883,18 +2623,19 @@ export default function AdminPage() {
                 className="min-h-[44px] px-4 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
               >
                 <PlusIcon size={15} />
-                {creatingBeacon ? 'Ajout…' : 'Ajouter la balise'}
+                {creatingBeacon ? 'Ajout…' : 'Ajouter à la boucle'}
               </button>
             </form>
 
+            {/* Liste ordonnée de la boucle (balises de parcours) */}
             <div className="space-y-2.5">
-              {beacons.length === 0 ? (
+              {courseBeacons.length === 0 ? (
                 <p className="text-sm text-slate-400 text-center py-6">
-                  Aucune balise créée pour le moment.
+                  Aucune balise de parcours créée pour le moment.
                 </p>
               ) : (
-                beacons.map((b, idx) => {
-                  const edit = gpsEdits[b.id] || { lat: '', lng: '' };
+                courseBeacons.map((b, idx) => {
+                  const edit = gpsEdits[b.id] || { lat: '', lng: '', alt: '' };
                   const zone = getBeaconZoneStatus(b.latitude, b.longitude);
                   const isExpanded = Boolean(expandedBeaconIds[b.id]);
                   const isSelected = selectedBeaconId === b.id;
@@ -1910,11 +2651,13 @@ export default function AdminPage() {
                           ? 'border-blue-400/80'
                           : isGpsDirty
                             ? 'border-amber-500/60'
-                            : isSelected
-                              ? 'border-blue-500/60'
-                              : zone.hasCoords && !zone.inZone
-                                ? 'border-orange-500/45'
-                                : 'border-slate-800'
+                            : b.is_start_point
+                              ? 'border-sky-500/60'
+                              : isSelected
+                                ? 'border-blue-500/60'
+                                : zone.hasCoords && !zone.inZone
+                                  ? 'border-orange-500/45'
+                                  : 'border-slate-800'
                       }`}
                     >
                       <div className="p-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -1938,16 +2681,28 @@ export default function AdminPage() {
                             className={`w-6 h-6 rounded-full text-[11px] font-extrabold inline-flex items-center justify-center shrink-0 tabular-nums ${
                               isGpsDirty
                                 ? 'bg-amber-600 text-white'
-                                : !zone.hasCoords
-                                  ? 'bg-slate-800 text-slate-300 border border-slate-600'
-                                  : zone.inZone
-                                    ? 'bg-emerald-600 text-white'
-                                    : 'bg-orange-600 text-white'
+                                : b.is_start_point
+                                  ? 'bg-sky-600 text-white ring-2 ring-amber-300'
+                                  : !zone.hasCoords
+                                    ? 'bg-slate-800 text-slate-300 border border-slate-600'
+                                    : zone.inZone
+                                      ? 'bg-emerald-600 text-white'
+                                      : 'bg-orange-600 text-white'
                             }`}
                           >
                             {idx + 1}
                           </span>
                           <span className="font-bold text-sm text-white truncate">{b.name}</span>
+                          {b.is_start_point && (
+                            <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full border bg-sky-500/20 text-sky-200 border-sky-400/50">
+                              ★ Départ
+                            </span>
+                          )}
+                          {typeof b.altitude === 'number' && (
+                            <span className="text-[10px] font-mono text-slate-400 tabular-nums">
+                              {Math.round(b.altitude)}m
+                            </span>
+                          )}
                           {isGpsDirty && (
                             <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-amber-500/20 text-amber-200 border-amber-500/50">
                               Non enregistré
@@ -1972,7 +2727,54 @@ export default function AdminPage() {
                           )}
                         </button>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0 || reorderingBeaconId === b.id}
+                            onClick={() => void handleReorderBeacon(b.id, 'up')}
+                            aria-label="Monter dans la boucle"
+                            title="Monter dans la boucle"
+                            className="min-h-[40px] min-w-[36px] bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
+                          >
+                            <ChevronUpIcon size={14} />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={
+                              idx === courseBeacons.length - 1 || reorderingBeaconId === b.id
+                            }
+                            onClick={() => void handleReorderBeacon(b.id, 'down')}
+                            aria-label="Descendre dans la boucle"
+                            title="Descendre dans la boucle"
+                            className="min-h-[40px] min-w-[36px] bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
+                          >
+                            <ChevronDownIcon size={14} />
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={
+                              togglingStartId === b.id ||
+                              (!b.is_start_point && startPointsCount >= 4)
+                            }
+                            onClick={() => void handleToggleStartPoint(b)}
+                            title={
+                              b.is_start_point
+                                ? 'Retirer des 4 points de départ'
+                                : startPointsCount >= 4
+                                  ? '4 points de départ déjà sélectionnés'
+                                  : 'Définir comme point de départ de secteur'
+                            }
+                            className={`min-h-[40px] px-2 rounded-lg text-xs font-bold border inline-flex items-center gap-1 transition disabled:opacity-35 ${
+                              b.is_start_point
+                                ? 'bg-sky-600 text-white border-sky-400'
+                                : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                            }`}
+                          >
+                            <StarIcon size={13} />
+                            <span className="hidden sm:inline">Départ</span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() =>
@@ -1985,7 +2787,7 @@ export default function AdminPage() {
                                 ? 'Centrer cette balise sur la carte'
                                 : 'Placer cette balise sur la carte'
                             }
-                            className={`min-h-[44px] px-2.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1 transition ${
+                            className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 transition ${
                               isMovingThis
                                 ? 'bg-blue-600 text-white border-blue-400'
                                 : zone.hasCoords
@@ -1994,15 +2796,12 @@ export default function AdminPage() {
                             }`}
                           >
                             <MapPinIcon size={14} />
-                            <span className="hidden sm:inline">
-                              {zone.hasCoords ? 'Carte' : 'Placer'}
-                            </span>
                           </button>
 
                           <button
                             type="button"
                             onClick={() => setQrBeacon(b)}
-                            className="min-h-[44px] px-3 bg-indigo-600 hover:bg-indigo-500 rounded-xl text-xs font-bold inline-flex items-center gap-1.5"
+                            className="min-h-[40px] px-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
                           >
                             <QrCodeIcon size={14} /> QR
                           </button>
@@ -2048,7 +2847,7 @@ export default function AdminPage() {
                               onClick={() => handleCalibrateBeaconGps(b)}
                               className="min-h-[44px] px-3 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                             >
-                              <LocateIcon size={14} /> Calibrer ici
+                              <LocateIcon size={14} /> Calibrer ici (GPS + alt.)
                             </button>
                             {lastAccuracy !== undefined && (
                               <span
@@ -2068,7 +2867,7 @@ export default function AdminPage() {
                             /scan?token={b.token}
                           </p>
 
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                             <input
                               type="number"
                               step="any"
@@ -2099,6 +2898,21 @@ export default function AdminPage() {
                               placeholder="Longitude"
                               className="min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono tabular-nums outline-none"
                             />
+                            <input
+                              type="number"
+                              step="1"
+                              value={edit.alt}
+                              onChange={(e) => {
+                                dirtyGpsIdsRef.current.add(b.id);
+                                setDirtyGpsIds((prev) => ({ ...prev, [b.id]: true }));
+                                setGpsEdits((prev) => ({
+                                  ...prev,
+                                  [b.id]: { ...edit, alt: e.target.value },
+                                }));
+                              }}
+                              placeholder="Altitude (m)"
+                              className="min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono tabular-nums outline-none"
+                            />
                             <button
                               type="button"
                               disabled={savingBeaconId === b.id}
@@ -2110,11 +2924,10 @@ export default function AdminPage() {
                               }`}
                             >
                               <SaveIcon size={14} />{' '}
-                              {savingBeaconId === b.id ? 'Enregistrement…' : 'Enregistrer GPS'}
+                              {savingBeaconId === b.id ? 'Enregistrement…' : 'Enregistrer'}
                             </button>
                           </div>
 
-                          {/* Suppression séparée visuellement (anti-missclick) */}
                           <div className="pt-3 mt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
                             {isGpsDirty ? (
                               <button
@@ -2145,37 +2958,73 @@ export default function AdminPage() {
           </section>
         )}
 
-        {/* ONGLET 3 : INDICES */}
+        {/* ONGLET 3 : INDICES (ENTONNOIR INVERSÉ DÉTAIL / ZONE) */}
         {activeTab === 'clues' && (
           <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
-            <div>
-              <h2 className="text-lg font-bold tabular-nums">Indices ({clues.length})</h2>
-              <p className="text-xs text-slate-400">
-                Ordre global indépendant des balises : l&apos;Indice #01 est débloqué à la 1ère
-                balise scannée par chaque équipe.
-              </p>
-              {beacons.length > clues.length && (
-                <p className="text-xs text-amber-300 mt-1 tabular-nums">
-                  {plural(beacons.length, 'balise')} pour {plural(clues.length, 'indice')} —
-                  ajoute {plural(beacons.length - clues.length, 'indice')} pour couvrir tout le
-                  parcours.
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-lg font-bold tabular-nums">Indices ({clues.length})</h2>
+                <p className="text-xs text-slate-400">
+                  Entonnoir inversé : place les indices <strong>Détail</strong> (repère visuel,
+                  arbre…) sur les 6–7 premières étapes, puis la <strong>Zone</strong> (télésiège,
+                  secteur) sur les dernières.
                 </p>
-              )}
+                {courseBeacons.length > clues.length && (
+                  <p className="text-xs text-amber-300 mt-1 tabular-nums">
+                    {plural(courseBeacons.length, 'balise')} de parcours pour{' '}
+                    {plural(clues.length, 'indice')} — ajoute{' '}
+                    {plural(courseBeacons.length - clues.length, 'indice')} pour couvrir toute la
+                    boucle.
+                  </p>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] font-bold tabular-nums">
+                <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200">
+                  {clues.filter((c) => c.category !== 'zone').length} Détail
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-purple-500/15 border border-purple-500/40 text-purple-200">
+                  {clues.filter((c) => c.category === 'zone').length} Zone
+                </span>
+              </div>
             </div>
 
-            <form onSubmit={handleCreateClue} className="flex gap-2">
+            <form onSubmit={handleCreateClue} className="flex flex-col sm:flex-row gap-2">
+              <div className="flex rounded-xl bg-slate-950 border border-slate-800 p-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setNewClueCategory('detail')}
+                  className={`min-h-[38px] px-3 rounded-lg text-xs font-bold transition ${
+                    newClueCategory === 'detail'
+                      ? 'bg-orange-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Détail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewClueCategory('zone')}
+                  className={`min-h-[38px] px-3 rounded-lg text-xs font-bold transition ${
+                    newClueCategory === 'zone'
+                      ? 'bg-purple-600 text-white'
+                      : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  Zone
+                </button>
+              </div>
               <input
                 type="text"
                 required
                 value={newClueContent}
                 onChange={(e) => setNewClueContent(e.target.value)}
-                placeholder={`Texte de l'Indice #${String(clues.length + 1).padStart(2, '0')}…`}
+                placeholder={`Texte de l'Indice #${String(clues.length + 1).padStart(2, '0')} (${newClueCategory === 'zone' ? 'Zone' : 'Détail'})…`}
                 className="flex-1 min-h-[46px] px-3.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-blue-500 outline-none"
               />
               <button
                 type="submit"
                 disabled={creatingClue}
-                className="min-h-[46px] px-4 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5 shrink-0"
+                className="min-h-[46px] px-4 bg-orange-600 hover:bg-orange-500 disabled:opacity-50 rounded-xl text-xs font-bold transition inline-flex items-center justify-center gap-1.5 shrink-0"
               >
                 <PlusIcon size={15} />
                 {creatingClue ? '…' : 'Ajouter'}
@@ -2191,18 +3040,68 @@ export default function AdminPage() {
                 clues.map((c, idx) => {
                   const isDirty = Boolean(dirtyClueIds[c.id]);
                   const padded = String(c.step_number).padStart(2, '0');
+                  const currentCat: ClueCategory =
+                    clueCategoryEdits[c.id] ?? (c.category === 'zone' ? 'zone' : 'detail');
                   return (
                     <div
                       key={c.id}
                       className={`bg-slate-950 border rounded-xl p-3 space-y-2.5 transition ${
-                        isDirty ? 'border-amber-500/70' : 'border-slate-800'
+                        isDirty
+                          ? 'border-amber-500/70'
+                          : currentCat === 'zone'
+                            ? 'border-purple-500/35'
+                            : 'border-slate-800'
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="text-xs font-extrabold uppercase tracking-wider text-orange-400 tabular-nums">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span
+                            className={`text-xs font-extrabold uppercase tracking-wider tabular-nums ${
+                              currentCat === 'zone' ? 'text-purple-300' : 'text-orange-400'
+                            }`}
+                          >
                             Indice #{padded}
                           </span>
+                          <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const changed =
+                                  (clueEdits[c.id] ?? c.content) !== c.content ||
+                                  'detail' !== (c.category ?? 'detail');
+                                if (changed) dirtyClueIdsRef.current.add(c.id);
+                                else dirtyClueIdsRef.current.delete(c.id);
+                                setDirtyClueIds((prev) => ({ ...prev, [c.id]: changed }));
+                                setClueCategoryEdits((prev) => ({ ...prev, [c.id]: 'detail' }));
+                              }}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition ${
+                                currentCat === 'detail'
+                                  ? 'bg-orange-600 text-white'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              Détail
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const changed =
+                                  (clueEdits[c.id] ?? c.content) !== c.content ||
+                                  'zone' !== (c.category ?? 'detail');
+                                if (changed) dirtyClueIdsRef.current.add(c.id);
+                                else dirtyClueIdsRef.current.delete(c.id);
+                                setDirtyClueIds((prev) => ({ ...prev, [c.id]: changed }));
+                                setClueCategoryEdits((prev) => ({ ...prev, [c.id]: 'zone' }));
+                              }}
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold transition ${
+                                currentCat === 'zone'
+                                  ? 'bg-purple-600 text-white'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              Zone
+                            </button>
+                          </div>
                           {isDirty && (
                             <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-200 border border-amber-500/50">
                               Non enregistré
@@ -2237,7 +3136,8 @@ export default function AdminPage() {
                           value={clueEdits[c.id] ?? c.content}
                           onChange={(e) => {
                             const nextVal = e.target.value;
-                            const changed = nextVal !== c.content;
+                            const changed =
+                              nextVal !== c.content || currentCat !== (c.category ?? 'detail');
                             if (changed) {
                               dirtyClueIdsRef.current.add(c.id);
                             } else {
@@ -2289,14 +3189,15 @@ export default function AdminPage() {
                     Équipes du jeu ({gameTeams.length})
                   </h2>
                   <p className="text-xs text-slate-400">
-                    Ouvre une fiche équipe pour réinitialiser sa progression ou la supprimer.
+                    Boucle équitable sur {startPointsCount > 0 ? startPointsCount : Math.min(4, courseBeacons.length)}{' '}
+                    départs × {gameSettings.allow_reverse !== false ? '2 sens (8 flux max)' : 'sens horaire uniquement'}.
                   </p>
                 </div>
                 <button
                   type="button"
                   disabled={
                     generatingRoutes ||
-                    beacons.length === 0 ||
+                    courseBeacons.length === 0 ||
                     gameTeams.length === 0 ||
                     !canGenerateRoutes
                   }
@@ -2309,9 +3210,41 @@ export default function AdminPage() {
                   className="min-h-[46px] px-4 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center justify-center gap-2 shrink-0"
                 >
                   <ShuffleIcon size={16} />
-                  {generatingRoutes
-                    ? 'Génération…'
-                    : 'Générer liste unique pour chaque équipe'}
+                  {generatingRoutes ? 'Génération…' : 'Générer les parcours en boucle'}
+                </button>
+              </div>
+
+              {/* Toggle Double sens (allow_reverse) */}
+              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-slate-100">
+                    Double sens (horaire + anti-horaire)
+                  </p>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    {gameSettings.allow_reverse !== false
+                      ? 'Activé : 8 flux équitables (4 départs × 2 sens).'
+                      : 'Désactivé : sens horaire uniquement (4 flux) si la topographie des remontées l’impose.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={savingSettings}
+                  onClick={() => {
+                    const nextVal = gameSettings.allow_reverse === false;
+                    void handleUpdateGameSettings(
+                      { allowReverse: nextVal },
+                      nextVal
+                        ? 'Double sens activé (horaire + anti-horaire).'
+                        : 'Double sens désactivé (sens horaire uniquement).'
+                    );
+                  }}
+                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold border transition disabled:opacity-50 ${
+                    gameSettings.allow_reverse !== false
+                      ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-600/30'
+                      : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  {gameSettings.allow_reverse !== false ? 'Double sens : OUI' : 'Double sens : NON'}
                 </button>
               </div>
 
@@ -2320,7 +3253,7 @@ export default function AdminPage() {
                   <LockIcon size={14} className="shrink-0 text-amber-400" />
                   <span>
                     Régénération verrouillée (
-                    {gameState.status === 'running'
+                    {currentPhase === 'running'
                       ? 'partie en cours'
                       : plural(scansCount, 'scan enregistré', 'scans enregistrés')}
                     ). Utilise la Zone danger (Suivi Live) pour réinitialiser la partie.
@@ -2330,8 +3263,13 @@ export default function AdminPage() {
 
               {startDistribution.length > 0 && (
                 <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 tabular-nums">
-                  <span className="font-bold text-slate-200">Départs :</span>{' '}
-                  {startDistribution.map((s) => `${s.name} (${s.count})`).join(', ')}
+                  <span className="font-bold text-slate-200">Répartition départs :</span>{' '}
+                  {startDistribution
+                    .map(
+                      (s) =>
+                        `${s.name} (${s.count}${s.ccw > 0 ? ` : ${s.cw}↻ / ${s.ccw}↺` : ''})`
+                    )
+                    .join(' • ')}
                 </div>
               )}
 
@@ -2343,7 +3281,9 @@ export default function AdminPage() {
                 ) : (
                   gameTeams.map((t, idx) => {
                     const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
-                    const isDone = total > 0 && t.current_step >= total;
+                    const arrived = Boolean(t.finished_at);
+                    const isDone = arrived || (total > 0 && t.current_step >= total);
+                    const remaining = total - t.current_step;
                     const activeBeaconId =
                       total > 0 && !isDone ? t.beacon_order[t.current_step] : null;
                     const activeBeaconName = activeBeaconId
@@ -2366,12 +3306,20 @@ export default function AdminPage() {
                                 href={`/admin/teams/${t.id}`}
                                 className="font-bold text-sm text-white hover:text-blue-400 inline-flex items-center gap-1 transition"
                               >
+                                {arrived && (
+                                  <TrophyIcon size={14} className="text-emerald-400 shrink-0" />
+                                )}
                                 <span className="truncate">{t.name}</span>
                                 <ChevronRightIcon size={14} className="text-slate-500" />
                               </Link>
                               {teamAlerts.length > 0 && (
                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/40 text-amber-300 tabular-nums">
                                   {plural(teamAlerts.length, 'alerte GPS', 'alertes GPS')}
+                                </span>
+                              )}
+                              {(t.penalty_minutes ?? 0) > 0 && (
+                                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-red-500/20 border border-red-500/40 text-red-200 tabular-nums">
+                                  +{t.penalty_minutes} min
                                 </span>
                               )}
                             </div>
@@ -2384,7 +3332,14 @@ export default function AdminPage() {
                               </p>
                             )}
                             <p className="text-[11px] text-slate-500 tabular-nums mt-0.5">
-                              {t.last_scan_at ? (
+                              {arrived ? (
+                                <span className="text-emerald-300 font-semibold">
+                                  Arrivée validée à {formatTimeShortFR(t.finished_at)}
+                                  {t.net_elapsed_ms != null
+                                    ? ` • Temps net ${formatDurationFR(t.net_elapsed_ms)}`
+                                    : ''}
+                                </span>
+                              ) : t.last_scan_at ? (
                                 <>
                                   Dernier scan :{' '}
                                   <span className="text-slate-300">
@@ -2406,21 +3361,25 @@ export default function AdminPage() {
                           <span
                             className={`text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums ${
                               total === 0
-                                ? 'bg-slate-900 border-slate-700 text-slate-400'
-                                : isDone
+                                ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                                : arrived
                                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
-                                  : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                                  : isDone
+                                    ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
+                                    : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
                             }`}
                           >
                             {total === 0
                               ? 'Sans parcours'
-                              : `${t.current_step} / ${total}`}
+                              : arrived
+                                ? `Arrivée (${t.current_step}/${total})`
+                                : `${t.current_step} / ${total}`}
                           </span>
 
                           {total === 0 && (
                             <button
                               type="button"
-                              disabled={beacons.length === 0 || assigningTeamId === t.id}
+                              disabled={courseBeacons.length === 0 || assigningTeamId === t.id}
                               onClick={() => void handleAssignSingleTeamRoute(t)}
                               className="min-h-[44px] px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
                             >
@@ -2429,16 +3388,30 @@ export default function AdminPage() {
                             </button>
                           )}
 
-                          {total > 0 && t.current_step < total && (
-                            <button
-                              type="button"
-                              disabled={advancingTeamId === t.id}
-                              onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
-                              className="min-h-[44px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
-                            >
-                              <SkipForwardIcon size={14} />
-                              {advancingTeamId === t.id ? '…' : "Valider l'étape"}
-                            </button>
+                          {total > 0 && !arrived && t.current_step < total && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={advancingTeamId === t.id || skippingTeamId === t.id}
+                                onClick={() => void handleForceAdvanceStep(t, activeBeaconName)}
+                                className="min-h-[44px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                              >
+                                <SkipForwardIcon size={14} />
+                                {advancingTeamId === t.id ? '…' : "Valider l'étape"}
+                              </button>
+                              {remaining >= 2 && (
+                                <button
+                                  type="button"
+                                  disabled={advancingTeamId === t.id || skippingTeamId === t.id}
+                                  onClick={() => void handleSkipBeacon(t, activeBeaconName)}
+                                  title="Remontée fermée : déplacer la balise actuelle en fin de parcours sans débloquer l'indice"
+                                  className="min-h-[44px] px-3 bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                                >
+                                  <FastForwardIcon size={14} />
+                                  {skippingTeamId === t.id ? '…' : 'Sauter (fin)'}
+                                </button>
+                              )}
+                            </>
                           )}
 
                           <button

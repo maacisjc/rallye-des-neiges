@@ -15,11 +15,14 @@ type RpcScanResult = {
   requireAuth?: boolean;
   success?: boolean;
   idempotent?: boolean;
+  isArrival?: boolean;
   stepNumber?: number;
   totalSteps?: number;
   beaconName?: string;
   clue?: string | null;
+  clueCategory?: 'detail' | 'zone' | null;
   nextBeacon?: PublicBeacon | null;
+  finishedAt?: string | null;
   isCompleted?: boolean;
 };
 
@@ -104,11 +107,14 @@ export async function POST(req: Request) {
       {
         success: true,
         idempotent: Boolean(result.idempotent),
+        isArrival: Boolean(result.isArrival),
         stepNumber: result.stepNumber,
         totalSteps: result.totalSteps,
         beaconName: result.beaconName,
         clue: result.clue ?? null,
+        clueCategory: result.clueCategory ?? null,
         nextBeacon: result.nextBeacon ?? null,
+        finishedAt: result.finishedAt ?? null,
         isCompleted: Boolean(result.isCompleted),
       },
       { status: 200 }

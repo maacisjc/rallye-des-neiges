@@ -92,10 +92,21 @@ function getEffectiveCoords(
 
 function buildNumberedIcon(
   orderNum: number,
-  variant: 'ok' | 'out' | 'dirty' | 'selected' | 'move'
+  variant: 'ok' | 'out' | 'dirty' | 'selected' | 'move' | 'start' | 'arrival'
 ): L.DivIcon {
+  if (variant === 'arrival') {
+    return new L.DivIcon({
+      className: 'admin-beacon-arrival-marker',
+      html: `<div style="width:34px;height:34px;border-radius:9999px;background:#7c3aed;border:3px solid #fde047;color:#ffffff;font-weight:900;font-size:13px;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 2px #0f172a,0 4px 14px rgba(124,58,237,0.65);cursor:pointer;">FIN</div>`,
+      iconSize: [34, 34],
+      iconAnchor: [17, 17],
+      popupAnchor: [0, -17],
+    });
+  }
+
   const palette = {
     ok: { bg: '#059669', ring: '#ffffff', shadow: 'rgba(5,150,105,0.45)', size: 28 },
+    start: { bg: '#0284c7', ring: '#fde047', shadow: 'rgba(2,132,199,0.6)', size: 32 },
     out: { bg: '#ea580c', ring: '#ffffff', shadow: 'rgba(234,88,12,0.55)', size: 28 },
     dirty: { bg: '#d97706', ring: '#fef08a', shadow: 'rgba(217,119,6,0.6)', size: 30 },
     selected: { bg: '#2563eb', ring: '#ffffff', shadow: 'rgba(37,99,235,0.65)', size: 34 },
@@ -108,9 +119,11 @@ function buildNumberedIcon(
       ? 'box-shadow:0 0 0 4px rgba(59,130,246,0.35),0 6px 16px rgba(15,23,42,0.45);'
       : `box-shadow:0 0 0 2px #0f172a,0 4px 12px ${palette.shadow};`;
 
+  const label = variant === 'start' ? `★${orderNum}` : String(orderNum);
+
   return new L.DivIcon({
     className: 'admin-beacon-marker',
-    html: `<div style="width:${palette.size}px;height:${palette.size}px;border-radius:9999px;background:${palette.bg};border:2.5px solid ${palette.ring};color:#ffffff;font-weight:800;font-size:${variant === 'selected' || variant === 'move' ? 13 : 11}px;display:flex;align-items:center;justify-content:center;${pulse}cursor:${variant === 'move' ? 'grab' : 'pointer'};">${orderNum}</div>`,
+    html: `<div style="width:${palette.size}px;height:${palette.size}px;border-radius:9999px;background:${palette.bg};border:2.5px solid ${palette.ring};color:#ffffff;font-weight:800;font-size:${variant === 'start' ? 10 : variant === 'selected' || variant === 'move' ? 13 : 11}px;display:flex;align-items:center;justify-content:center;${pulse}cursor:${variant === 'move' ? 'grab' : 'pointer'};">${label}</div>`,
     iconSize: [palette.size, palette.size],
     iconAnchor: [half, half],
     popupAnchor: [0, -half],
@@ -364,13 +377,17 @@ export default function AdminBeaconsMap({
 
   const placedBeacons = useMemo<PlacedBeacon[]>(() => {
     const list: PlacedBeacon[] = [];
-    beacons.forEach((beacon, idx) => {
+    let courseIndex = 0;
+    beacons.forEach((beacon) => {
+      if (!beacon.is_arrival) {
+        courseIndex += 1;
+      }
       const isDirty = Boolean(dirtyGpsIds[beacon.id]);
       const coords = getEffectiveCoords(beacon, gpsEdits[beacon.id], isDirty);
       if (!coords) return;
       list.push({
         beacon,
-        index: idx + 1,
+        index: beacon.is_arrival ? 0 : courseIndex,
         lat: coords.lat,
         lng: coords.lng,
         isDirty,
@@ -380,6 +397,16 @@ export default function AdminBeaconsMap({
     });
     return list;
   }, [beacons, gpsEdits, dirtyGpsIds]);
+
+  const loopPolylinePositions = useMemo<Array<[number, number]>>(() => {
+    const coursePlaced = placedBeacons.filter((p) => !p.beacon.is_arrival);
+    if (coursePlaced.length < 2) return [];
+    const pts: Array<[number, number]> = coursePlaced.map((p) => [p.lat, p.lng]);
+    if (coursePlaced.length >= 3) {
+      pts.push(pts[0]); // Fermer la boucle
+    }
+    return pts;
+  }, [placedBeacons]);
 
   const unplacedBeacons = useMemo(
     () =>
@@ -601,6 +628,19 @@ export default function AdminBeaconsMap({
             </Marker>
           )}
 
+          {/* Tracé de la boucle ordonnée (balises de parcours uniquement) */}
+          {loopPolylinePositions.length >= 2 && (
+            <Polyline
+              positions={loopPolylinePositions}
+              pathOptions={{
+                color: '#38bdf8',
+                weight: 3,
+                opacity: 0.75,
+                dashArray: '8 6',
+              }}
+            />
+          )}
+
           {/* Toutes les balises placées */}
           {placedBeacons.map((item) => {
             const isMovingThis =
@@ -610,11 +650,15 @@ export default function AdminBeaconsMap({
               ? 'move'
               : item.isDirty
                 ? 'dirty'
-                : isSelected
-                  ? 'selected'
-                  : item.zone.inZone
-                    ? 'ok'
-                    : 'out';
+                : item.beacon.is_arrival
+                  ? 'arrival'
+                  : isSelected
+                    ? 'selected'
+                    : item.beacon.is_start_point
+                      ? 'start'
+                      : item.zone.inZone
+                        ? 'ok'
+                        : 'out';
 
             const icon = buildNumberedIcon(item.index, variant);
             const hasOriginalPos =
