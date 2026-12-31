@@ -1,15 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
+import CseMirusLogo from '@/components/CseMirusLogo';
 import GameRules from '@/components/GameRules';
 import {
   ArrowLeftIcon,
-  ClockIcon,
   EyeIcon,
   LogOutIcon,
-  MegaphoneIcon,
   RefreshIcon,
   UsersIcon,
 } from '@/components/Icons';
@@ -297,9 +295,9 @@ export default function LobbyClient() {
 
   if (loading || redirectingToGame) {
     return (
-      <div className="min-h-dvh bg-alpine-topo text-slate-900 flex items-center justify-center p-6">
-        <div className="bg-white border border-slate-200 rounded-2xl px-6 py-4 shadow-sm flex items-center gap-3 text-sm font-semibold text-slate-700">
-          <RefreshIcon size={18} className="animate-spin text-blue-700" />
+      <div className="min-h-dvh bg-alpine-topo text-[#0E0E0E] flex items-center justify-center p-6">
+        <div className="bg-white border-2 border-[#0E0E0E] rounded-sm px-6 py-4 shadow-[4px_4px_0px_#0E0E0E] flex items-center gap-3 text-sm font-bold text-[#0E0E0E]">
+          <RefreshIcon size={18} className="animate-spin text-[#FF3B00]" />
           {redirectingToGame
             ? 'Départ lancé ! Chargement de la carte…'
             : "Chargement de la salle d'attente…"}
@@ -309,18 +307,18 @@ export default function LobbyClient() {
   }
 
   return (
-    <div className="min-h-dvh bg-alpine-topo text-slate-900 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+    <div className="min-h-dvh bg-alpine-topo text-[#0E0E0E] pb-[max(2.5rem,env(safe-area-inset-bottom))]">
       {/* Bandeau Aperçu Organisateur (lecture seule) */}
       {isAdminPreview && (
-        <div className="bg-slate-900 text-white border-b border-slate-700 px-4 py-2.5">
+        <div className="bg-[#111214] text-white border-b border-white/15 px-4 py-2.5">
           <div className="max-w-lg mx-auto flex items-center justify-between gap-2 text-xs">
-            <span className="inline-flex items-center gap-1.5 font-bold text-blue-300">
+            <span className="inline-flex items-center gap-1.5 font-bold text-[#FF7A52]">
               <EyeIcon size={15} />
-              Aperçu Organisateur (lecture seule)
+              Aperçu Admin (lecture seule)
             </span>
             <Link
               href="/admin"
-              className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-600 text-white font-bold inline-flex items-center gap-1.5 transition"
+              className="min-h-[36px] px-3 rounded-sm bg-[#23252C] hover:bg-[#2F323B] border border-white/15 text-white font-bold inline-flex items-center gap-1.5 transition"
             >
               <ArrowLeftIcon size={14} /> Retour Admin
             </Link>
@@ -328,29 +326,24 @@ export default function LobbyClient() {
         </div>
       )}
 
-      {/* Header Forfait de Ski */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 pt-[env(safe-area-inset-top)]">
+      {/* Header Mirus Cor */}
+      <header className="sticky top-0 z-40 bg-white border-b-2 border-[#0E0E0E] pt-[env(safe-area-inset-top)]">
+        <div className="h-2.5 mirus-chevron-bar" aria-hidden="true" />
         <div className="max-w-lg mx-auto px-4 py-3 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
-            <Image
-              src="/cse-logo.webp"
-              alt="Logo CSE Animations"
-              width={93}
-              height={50}
-              className="h-8 sm:h-9 w-auto object-contain shrink-0"
-            />
+            <CseMirusLogo variant="compact" />
             <div className="min-w-0">
-              <h1 className="font-extrabold text-base leading-tight text-slate-900 truncate">
+              <h1 className="font-black text-base leading-tight tracking-tight text-[#0E0E0E] truncate">
                 {teamName || 'Rallye des Neiges'}
               </h1>
-              <p className="text-[11px] font-medium text-slate-500">
-                San Sicario • Salle d&apos;attente
+              <p className="text-[11px] font-mono text-[#6B6A66] uppercase">
+                SAN SICARIO // LOBBY
               </p>
             </div>
           </div>
 
-          <span className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-bold border bg-amber-50 text-amber-800 border-amber-200">
-            {settings.is_started ? 'Course lancée' : 'En attente'}
+          <span className="shrink-0 px-2.5 py-1 rounded-sm text-[11px] font-mono font-bold uppercase tracking-wider bg-[#0E0E0E] text-white">
+            {settings.is_started ? 'En course' : 'En attente'}
           </span>
         </div>
       </header>
@@ -360,65 +353,51 @@ export default function LobbyClient() {
         {settings.broadcast_message && (
           <div
             role="status"
-            className="bg-orange-50 border-2 border-orange-300 rounded-2xl p-4 flex items-start gap-3 text-sm font-semibold text-orange-950 shadow-sm"
+            className="bg-[#0E0E0E] text-white border-2 border-[#0E0E0E] rounded-sm overflow-hidden shadow-[4px_4px_0px_#FF3B00]"
           >
-            <MegaphoneIcon size={19} className="shrink-0 mt-0.5 text-orange-600" />
-            <div className="min-w-0 space-y-0.5">
-              <p className="text-[11px] font-extrabold uppercase tracking-wider text-orange-700">
-                Message de l&apos;organisation
-              </p>
-              <p className="leading-snug">{settings.broadcast_message}</p>
+            <div className="h-1.5 mirus-hazard" aria-hidden="true" />
+            <div className="p-3.5 flex items-start gap-2.5 text-sm font-semibold">
+              <span className="px-1.5 py-0.5 bg-[#FF3B00] text-white font-mono text-[11px] font-black uppercase shrink-0 mt-0.5">
+                INFO
+              </span>
+              <p className="leading-snug text-white/95">{settings.broadcast_message}</p>
             </div>
           </div>
         )}
 
-        {/* Carte principale : compte à rebours indicatif */}
-        <section className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
-          <div className="bg-blue-700 text-white px-5 py-4 flex items-center justify-between gap-3">
-            <div>
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-blue-100">
-                Départ indicatif
-              </p>
-              <h2 className="text-lg font-extrabold leading-tight mt-0.5">
-                Rallye des Neiges
-              </h2>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
-              <ClockIcon size={20} className="text-white" />
-            </div>
+        {/* Carte principale : compte à rebours indicatif Mirus Cor */}
+        <section className="bg-[#FF3B00] text-white border-2 border-[#0E0E0E] rounded-sm shadow-[4px_4px_0px_#0E0E0E] overflow-hidden">
+          <div className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-mono font-bold tracking-widest uppercase border-b border-white/25">
+            <span>TOP DÉPART INDICATIF</span>
+            {settings.planned_start_time && (
+              <span className="tabular-nums">{formatTimeShortFR(settings.planned_start_time)}</span>
+            )}
           </div>
 
           <div className="p-5 sm:p-6 text-center space-y-3">
             {countdownReachedZero ? (
               <div className="space-y-2 py-2">
-                <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-amber-50 border border-amber-200 text-amber-900 text-xs font-bold">
-                  <RefreshIcon size={13} className="animate-spin text-amber-600" />
+                <div className="inline-flex items-center gap-2 px-3 py-1 rounded-sm bg-[#0E0E0E] text-white text-xs font-mono font-bold">
+                  <RefreshIcon size={13} className="animate-spin text-[#FF3B00]" />
                   <span>00:00:00</span>
                 </div>
-                <p className="text-lg sm:text-xl font-extrabold text-slate-900 leading-snug">
+                <p className="text-lg sm:text-xl font-black text-white leading-snug">
                   En attente du top départ de l&apos;organisation...
                 </p>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-white/85">
                   La carte s&apos;ouvrira automatiquement dès que l&apos;organisation lance le jeu.
                 </p>
               </div>
             ) : (
               <div className="space-y-2 py-1">
-                <p className="text-5xl sm:text-6xl font-extrabold tracking-tight text-blue-700 font-mono tabular-nums">
+                <p className="text-5xl sm:text-6xl font-black tracking-tight text-white font-mono tabular-nums leading-none">
                   {formatCountdown(remainingMs!)}
                 </p>
-                <p className="text-xs font-semibold text-slate-600">
-                  Départ prévu vers{' '}
-                  <span className="text-slate-900 tabular-nums">
-                    {formatTimeShortFR(settings.planned_start_time)}
-                  </span>
+                <div className="h-2 w-full mirus-ruler-light my-2" aria-hidden="true" />
+                <p className="text-xs font-mono font-bold text-white/95 uppercase tracking-wider">
+                  DÉPART PRÉVU {formatTimeShortFR(settings.planned_start_time)}
                   {settings.planned_end_time && (
-                    <>
-                      {' • '}Fin prévue à{' '}
-                      <span className="text-slate-900 tabular-nums">
-                        {formatTimeShortFR(settings.planned_end_time)}
-                      </span>
-                    </>
+                    <> • FIN {formatTimeShortFR(settings.planned_end_time)}</>
                   )}
                 </p>
               </div>
@@ -428,17 +407,23 @@ export default function LobbyClient() {
               type="button"
               disabled={refreshing}
               onClick={() => void loadLobbyData({ manual: true })}
-              className="mt-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 transition"
+              className="mt-1 inline-flex items-center justify-center gap-2 min-h-[44px] px-4 bg-[#0E0E0E] hover:bg-[#262626] disabled:opacity-60 rounded-sm text-xs font-mono font-bold uppercase tracking-wider text-white transition"
             >
               <RefreshIcon size={14} className={refreshing ? 'animate-spin' : ''} />
               {refreshing ? 'Actualisation…' : 'Actualiser'}
             </button>
           </div>
+
+          <div className="h-6 bg-[#0E0E0E] flex items-center justify-center">
+            <span className="text-[10px] font-mono font-bold tracking-[0.22em] text-white/85 uppercase">
+              CHASSE AU FÛT • VIA LATTEA
+            </span>
+          </div>
         </section>
 
         {/* Règles unifiées du jeu */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
-          <h2 className="text-xs uppercase tracking-wider text-slate-600 font-bold">
+        <section className="bg-white border-2 border-[#0E0E0E] rounded-sm p-5 shadow-[4px_4px_0px_#0E0E0E] space-y-3">
+          <h2 className="text-xs font-mono uppercase tracking-wider text-[#0E0E0E] font-bold">
             Règles &amp; déroulement
           </h2>
           <GameRules
@@ -449,46 +434,55 @@ export default function LobbyClient() {
         </section>
 
         {/* Liste publique des équipes inscrites (noms uniquement) */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-xs uppercase tracking-wider text-slate-600 font-bold flex items-center gap-1.5 tabular-nums">
-              <UsersIcon size={15} className="text-blue-700" />
-              Équipes inscrites ({teams.length})
+        <section className="bg-white border-2 border-[#0E0E0E] rounded-sm shadow-[4px_4px_0px_#0E0E0E] overflow-hidden">
+          <div className="px-4 py-3 bg-[#0E0E0E] text-white flex items-center justify-between gap-2 text-xs font-mono">
+            <h2 className="font-bold uppercase tracking-wider flex items-center gap-1.5 tabular-nums">
+              <UsersIcon size={15} className="text-[#FF3B00]" />
+              Équipes au départ ({teams.length})
             </h2>
             <span
-              className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full border ${
-                settings.registrations_open
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-slate-100 text-slate-600 border-slate-300'
+              className={`text-[11px] font-bold uppercase ${
+                settings.registrations_open ? 'text-emerald-400' : 'text-neutral-400'
               }`}
             >
-              {settings.registrations_open ? 'Inscriptions ouvertes' : 'Inscriptions closes'}
+              {settings.registrations_open ? '● OUVERT' : '● CLOS'}
             </span>
           </div>
 
           {teams.length === 0 ? (
-            <p className="text-sm text-slate-500 text-center py-4">
+            <p className="text-sm text-[#6B6A66] text-center py-6 px-4">
               Aucune équipe inscrite pour le moment.
             </p>
           ) : (
-            <ul className="divide-y divide-slate-100 border border-slate-200/80 rounded-xl overflow-hidden">
+            <ul className="divide-y divide-[#0E0E0E]/12">
               {teams.map((name, idx) => {
                 const isOwnTeam =
                   Boolean(teamName) && name.toLowerCase() === teamName.toLowerCase();
                 return (
                   <li
                     key={`${name}-${idx}`}
-                    className={`px-3.5 py-2.5 text-sm flex items-center justify-between gap-2 ${
+                    className={`px-4 py-3 text-sm flex items-center justify-between gap-2 ${
                       isOwnTeam
-                        ? 'bg-blue-50/70 font-bold text-blue-900'
-                        : 'text-slate-800 font-medium'
+                        ? 'bg-[#FFF1EC] font-black text-[#0E0E0E]'
+                        : 'text-[#0E0E0E] font-semibold'
                     }`}
                   >
-                    <span className="truncate">{name}</span>
-                    {isOwnTeam && (
-                      <span className="text-[10px] uppercase tracking-wider font-bold text-blue-700 shrink-0">
-                        Ton équipe
+                    <span className="truncate flex items-center gap-2.5">
+                      <span
+                        className={`font-mono text-xs tabular-nums ${
+                          isOwnTeam ? 'text-[#FF3B00] font-black' : 'text-[#6B6A66]'
+                        }`}
+                      >
+                        {String(idx + 1).padStart(2, '0')}
                       </span>
+                      <span className="truncate">{name}</span>
+                    </span>
+                    {isOwnTeam ? (
+                      <span className="px-1.5 py-0.5 bg-[#FF3B00] text-white font-mono text-[10px] uppercase tracking-wider font-bold shrink-0 rounded-[2px]">
+                        TON ÉQUIPE
+                      </span>
+                    ) : (
+                      <span className="font-mono text-[11px] text-[#6B6A66] shrink-0">PRÊT</span>
                     )}
                   </li>
                 );
@@ -496,7 +490,7 @@ export default function LobbyClient() {
             </ul>
           )}
 
-          <p className="text-[11px] text-slate-400 text-center tabular-nums">
+          <p className="text-[11px] font-mono text-[#6B6A66] text-center py-2.5 bg-[#F6F5F2] border-t border-[#0E0E0E]/10 tabular-nums">
             {plural(teams.length, 'équipe prête', 'équipes prêtes')} au départ
           </p>
         </section>
@@ -506,7 +500,7 @@ export default function LobbyClient() {
             <button
               type="button"
               onClick={() => setShowLogoutConfirm(true)}
-              className="min-h-[44px] px-4 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-red-700 rounded-xl transition"
+              className="min-h-[44px] px-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#6B6A66] hover:text-red-700 rounded-sm transition"
             >
               <LogOutIcon size={15} />
               Changer d&apos;équipe
@@ -520,15 +514,16 @@ export default function LobbyClient() {
           role="dialog"
           aria-modal="true"
           aria-labelledby="lobby-logout-title"
-          className="fixed inset-0 z-[100] bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[100] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="bg-white border border-slate-200 rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-xl">
+          <div className="bg-white border-2 border-[#0E0E0E] rounded-sm max-w-sm w-full p-5 space-y-4 shadow-[5px_5px_0px_#0E0E0E]">
             <div className="space-y-1.5">
-              <h2 id="lobby-logout-title" className="text-lg font-extrabold text-slate-900">
+              <h2 id="lobby-logout-title" className="text-lg font-black text-[#0E0E0E]">
                 Changer d&apos;équipe ?
               </h2>
-              <p className="text-sm text-slate-600">
-                Tu seras déconnecté de <strong>{teamName || 'ton équipe'}</strong> sur ce
+              <p className="text-sm text-[#6B6A66]">
+                Tu seras déconnecté de{' '}
+                <strong className="text-[#0E0E0E]">{teamName || 'ton équipe'}</strong> sur ce
                 téléphone.
               </p>
             </div>
@@ -537,7 +532,7 @@ export default function LobbyClient() {
                 type="button"
                 disabled={loggingOut}
                 onClick={() => setShowLogoutConfirm(false)}
-                className="min-h-[46px] px-4 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-sm font-bold transition"
+                className="min-h-[46px] px-4 bg-[#F6F5F2] hover:bg-[#E8E6E0] border border-[#0E0E0E]/20 text-[#0E0E0E] rounded-sm text-sm font-bold transition"
               >
                 Annuler
               </button>
@@ -545,7 +540,7 @@ export default function LobbyClient() {
                 type="button"
                 disabled={loggingOut}
                 onClick={() => void handleLogoutConfirmed()}
-                className="min-h-[46px] px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-xl text-sm font-bold transition"
+                className="min-h-[46px] px-4 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white rounded-sm text-sm font-bold transition"
               >
                 {loggingOut ? 'Déconnexion…' : 'Déconnecter'}
               </button>

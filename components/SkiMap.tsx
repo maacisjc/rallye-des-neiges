@@ -13,7 +13,6 @@ import {
   MoveIcon,
   WifiOffIcon,
 } from '@/components/Icons';
-import { formatDistance, getDistanceMeters } from '@/lib/distance';
 import type { PublicBeacon, ValidatedBeacon } from '@/lib/types';
 
 const validatedIcon = new L.Icon({
@@ -27,14 +26,14 @@ const validatedIcon = new L.Icon({
 
 const targetIcon = new L.DivIcon({
   className: 'custom-target-marker',
-  html: `<div style="background:#ea580c;width:22px;height:22px;border-radius:50%;border:3px solid #ffffff;box-shadow:0 0 0 2px #0f172a, 0 4px 12px rgba(234,88,12,0.65);"></div>`,
+  html: `<div style="background:#FF3B00;width:22px;height:22px;border-radius:3px;border:3px solid #ffffff;box-shadow:0 0 0 2px #0E0E0E, 0 4px 12px rgba(255,59,0,0.6);"></div>`,
   iconSize: [22, 22],
   iconAnchor: [11, 11],
 });
 
 const playerIcon = new L.DivIcon({
   className: 'custom-player-marker',
-  html: `<div style="background:#1d4ed8;width:16px;height:16px;border-radius:50%;border:3px solid #ffffff;box-shadow:0 0 0 2px #0f172a, 0 2px 10px rgba(29,78,216,0.6);"></div>`,
+  html: `<div style="background:#0E0E0E;width:16px;height:16px;border-radius:50%;border:3px solid #ffffff;box-shadow:0 0 0 2px #0E0E0E, 0 2px 10px rgba(14,14,14,0.45);"></div>`,
   iconSize: [16, 16],
   iconAnchor: [8, 8],
 });
@@ -141,7 +140,7 @@ function CompactMapControls({
           }}
           aria-label={isFullscreen ? 'Quitter le plein écran' : 'Ouvrir en plein écran'}
           title={isFullscreen ? 'Réduire' : 'Plein écran'}
-          className="min-h-[44px] min-w-[44px] bg-white/95 hover:bg-white text-slate-900 border border-slate-200 rounded-xl shadow-sm flex items-center justify-center active:scale-95 transition"
+          className="min-h-[44px] min-w-[44px] bg-white hover:bg-[#F6F5F2] text-[#0E0E0E] border-2 border-[#0E0E0E] rounded-sm shadow-sm flex items-center justify-center active:scale-95 transition"
         >
           {isFullscreen ? <MinimizeIcon size={18} /> : <MaximizeIcon size={18} />}
         </button>
@@ -160,10 +159,10 @@ function CompactMapControls({
             }
             aria-pressed={isPanEnabled}
             title={isPanEnabled ? 'Verrouiller la carte' : 'Déplacer la carte'}
-            className={`min-h-[44px] min-w-[44px] border rounded-xl shadow-sm flex items-center justify-center active:scale-95 transition ${
+            className={`min-h-[44px] min-w-[44px] border-2 rounded-sm shadow-sm flex items-center justify-center active:scale-95 transition ${
               isPanEnabled
-                ? 'bg-blue-700 text-white border-blue-800'
-                : 'bg-white/95 hover:bg-white text-slate-700 border-slate-200'
+                ? 'bg-[#FF3B00] text-white border-[#0E0E0E]'
+                : 'bg-white hover:bg-[#F6F5F2] text-[#0E0E0E] border-[#0E0E0E]'
             }`}
           >
             <MoveIcon size={18} />
@@ -185,7 +184,7 @@ function CompactMapControls({
           }}
           aria-label="Ma position GPS"
           title="Ma position"
-          className="min-h-[44px] min-w-[44px] bg-blue-700 hover:bg-blue-800 text-white border border-white/80 rounded-xl shadow-md flex items-center justify-center active:scale-95 transition"
+          className="min-h-[44px] min-w-[44px] bg-[#0E0E0E] hover:bg-[#262626] text-white border-2 border-white rounded-sm shadow-md flex items-center justify-center active:scale-95 transition"
         >
           <LocateIcon size={18} />
         </button>
@@ -202,7 +201,7 @@ function CompactMapControls({
           }}
           aria-label={targetPos ? 'Centrer sur la balise cible' : 'Recentrer sur la station'}
           title={targetPos ? 'Voir la cible' : 'Recentrer station'}
-          className="min-h-[44px] min-w-[44px] bg-white/95 hover:bg-white text-orange-600 border border-slate-200 rounded-xl shadow-sm flex items-center justify-center active:scale-95 transition"
+          className="min-h-[44px] min-w-[44px] bg-white hover:bg-[#F6F5F2] text-[#FF3B00] border-2 border-[#0E0E0E] rounded-sm shadow-sm flex items-center justify-center active:scale-95 transition"
         >
           <CompassIcon size={18} />
         </button>
@@ -277,7 +276,7 @@ export default function SkiMap({
         } else {
           setGpsError({
             title: 'Position GPS indisponible',
-            hint: 'La distance se réaffichera dès que le signal satellite revient.',
+            hint: 'Ta position se réaffichera dès que le signal satellite revient.',
           });
         }
       },
@@ -286,18 +285,13 @@ export default function SkiMap({
     return () => navigator.geolocation.clearWatch(watchId);
   }, [onPositionChange, gpsRetryKey]);
 
-  const distanceMeters =
-    userPos && locatedActive
-      ? getDistanceMeters(userPos[0], userPos[1], locatedActive.latitude, locatedActive.longitude)
-      : null;
-
   return (
     <div className="space-y-2">
       <div
         className={
           isFullscreen
-            ? 'fixed inset-0 z-50 w-screen h-dvh bg-slate-100 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
-            : 'relative z-0 isolate overflow-hidden w-full h-[340px] rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-slate-200/60'
+            ? 'fixed inset-0 z-50 w-screen h-dvh bg-[#F6F5F2] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+            : 'relative z-0 isolate overflow-hidden w-full h-[380px] rounded-sm border-2 border-[#0E0E0E] shadow-[4px_4px_0px_#0E0E0E] bg-[#ECEAE4]'
         }
       >
         <MapContainer
@@ -375,21 +369,15 @@ export default function SkiMap({
                 center={[locatedActive.latitude, locatedActive.longitude]}
                 radius={100}
                 pathOptions={{
-                  color: '#ea580c',
-                  fillColor: '#f97316',
-                  fillOpacity: 0.2,
+                  color: '#FF3B00',
+                  fillColor: '#FF3B00',
+                  fillOpacity: 0.18,
                   weight: 2.5,
                 }}
               />
               <Marker position={[locatedActive.latitude, locatedActive.longitude]} icon={targetIcon}>
                 <Popup>
                   <strong>Objectif : {locatedActive.name}</strong>
-                  {distanceMeters !== null && (
-                    <>
-                      <br />
-                      Distance : {formatDistance(distanceMeters)}
-                    </>
-                  )}
                 </Popup>
               </Marker>
             </>
@@ -409,39 +397,30 @@ export default function SkiMap({
           />
         </MapContainer>
 
-        {/* Badge distance en haut-gauche */}
-        {distanceMeters !== null && locatedActive && (
-          <div className="absolute top-2.5 left-2.5 z-[1000] min-h-[36px] flex items-center bg-white/95 text-slate-900 px-3 py-1.5 rounded-xl border border-slate-200 shadow-sm text-xs font-extrabold tabular-nums pointer-events-none">
-            {formatDistance(distanceMeters)}
-          </div>
-        )}
-
         {/* Indication anti-scroll-trap quand la carte n'est pas verrouillée en plein écran */}
         {!isFullscreen && !panUnlocked && (
           <button
             type="button"
             onClick={() => setPanUnlocked(true)}
-            className="absolute top-2.5 left-1/2 -translate-x-1/2 z-[999] bg-slate-900/80 hover:bg-slate-900 text-white px-3 py-1.5 rounded-full text-[11px] font-semibold shadow-sm whitespace-nowrap backdrop-blur-sm transition"
+            className="absolute top-2.5 left-1/2 -translate-x-1/2 z-[999] bg-[#0E0E0E]/90 hover:bg-[#0E0E0E] text-white px-3 py-1.5 rounded-sm text-[11px] font-mono font-bold uppercase tracking-wider shadow-sm whitespace-nowrap transition"
           >
-            Toucher pour déplacer la carte
+            Toucher pour déplacer
           </button>
         )}
 
         {/* Bandeau discret si la balise active n'a pas encore de coordonnées GPS */}
         {activeBeacon && !locatedActive && (
-          <div className="absolute top-12 left-2.5 right-16 z-[1000] bg-amber-50/95 border border-amber-200 rounded-xl px-3 py-2 text-xs font-semibold text-amber-900 shadow-sm pointer-events-none">
+          <div className="absolute top-12 left-2.5 right-16 z-[1000] bg-[#FFF1EC] border-2 border-[#FF3B00] rounded-sm px-3 py-2 text-xs font-bold text-[#0E0E0E] shadow-sm pointer-events-none">
             {activeBeacon.name} — GPS en attente
           </div>
         )}
 
         {/* Bandeau discret si le fond de carte est indisponible / bascule OSM */}
         {(tileOfflineError || useOsmFallback) && (
-          <div className="absolute bottom-7 right-2.5 z-[1000] max-w-[230px] bg-slate-900/90 text-white border border-slate-700 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold shadow flex items-center gap-1.5 pointer-events-none">
-            <WifiOffIcon size={13} className="shrink-0 text-amber-300" />
+          <div className="absolute bottom-7 right-2.5 z-[1000] max-w-[230px] bg-[#0E0E0E]/90 text-white border border-white/20 rounded-sm px-2.5 py-1.5 text-[11px] font-semibold shadow flex items-center gap-1.5 pointer-events-none">
+            <WifiOffIcon size={13} className="shrink-0 text-[#FF3B00]" />
             <span>
-              {tileOfflineError
-                ? 'Carte hors-ligne (distance GPS active).'
-                : 'Bascule OpenStreetMap.'}
+              {tileOfflineError ? 'Carte hors-ligne.' : 'Bascule OpenStreetMap.'}
             </span>
           </div>
         )}
@@ -451,13 +430,13 @@ export default function SkiMap({
       {gpsError && (
         <div
           role="status"
-          className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start justify-between gap-3 text-xs text-amber-900"
+          className="bg-white border-2 border-[#0E0E0E] rounded-sm p-3 flex items-start justify-between gap-3 text-xs text-[#0E0E0E]"
         >
           <div className="flex items-start gap-2 min-w-0">
-            <AlertTriangleIcon size={15} className="shrink-0 mt-0.5 text-amber-600" />
+            <AlertTriangleIcon size={15} className="shrink-0 mt-0.5 text-[#FF3B00]" />
             <div className="space-y-0.5">
               <p className="font-bold">{gpsError.title}</p>
-              <p className="text-amber-800/90 leading-snug">{gpsError.hint}</p>
+              <p className="text-[#6B6A66] leading-snug">{gpsError.hint}</p>
             </div>
           </div>
           <button
@@ -466,7 +445,7 @@ export default function SkiMap({
               setGpsError(null);
               setGpsRetryKey((k) => k + 1);
             }}
-            className="min-h-[44px] px-3 bg-white hover:bg-amber-100 border border-amber-300 text-amber-900 rounded-lg text-xs font-bold shrink-0 transition"
+            className="min-h-[44px] px-3 bg-[#0E0E0E] hover:bg-[#FF3B00] text-white rounded-sm text-xs font-bold shrink-0 transition"
           >
             Réessayer
           </button>

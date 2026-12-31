@@ -338,7 +338,7 @@ function AdminPositionControl({
         }}
         aria-label="Ma position GPS"
         title="Centrer sur ma position"
-        className="min-h-[42px] min-w-[42px] bg-blue-600 hover:bg-blue-500 text-white border border-white/80 rounded-xl shadow-md flex items-center justify-center active:scale-95 transition"
+        className="min-h-[42px] min-w-[42px] bg-[#FF3B00] hover:bg-[#D93200] text-white border border-white/80 rounded-xl shadow-md flex items-center justify-center active:scale-95 transition"
       >
         <LocateIcon size={17} className={locating ? 'animate-pulse' : ''} />
       </button>
@@ -479,7 +479,7 @@ export default function AdminBeaconsMap({
             className={`min-h-[38px] px-3 rounded-xl text-xs font-bold border transition inline-flex items-center gap-1.5 ${
               mapMode.type === 'new'
                 ? 'bg-cyan-600 text-white border-cyan-400'
-                : 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                : 'bg-[#23252C] hover:bg-[#2F323B] text-slate-100 border-white/[0.12]'
             }`}
           >
             {mapMode.type === 'new' ? (
@@ -498,8 +498,8 @@ export default function AdminBeaconsMap({
             onClick={() => setShowPistes((v) => !v)}
             className={`min-h-[38px] px-2.5 rounded-xl text-xs font-semibold border transition ${
               showPistes
-                ? 'bg-blue-600/20 text-blue-200 border-blue-500/40'
-                : 'bg-slate-900 text-slate-400 border-slate-700 hover:text-white'
+                ? 'bg-[#FF3B00]/15 text-[#FF9E80] border-[#FF3B00]/40'
+                : 'bg-[#181A1F] text-slate-400 border-white/[0.12] hover:text-white'
             }`}
           >
             Pistes
@@ -513,7 +513,7 @@ export default function AdminBeaconsMap({
               setTileOfflineError(false);
               setUseOsmBase((v) => !v);
             }}
-            className="min-h-[38px] px-2.5 rounded-xl text-xs font-semibold border bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700 transition"
+            className="min-h-[38px] px-2.5 rounded-xl text-xs font-semibold border bg-[#181A1F] hover:bg-[#23252C] text-slate-300 border-white/[0.12] transition"
           >
             {useOsmBase ? 'Topo' : 'Plan'}
           </button>
@@ -522,7 +522,7 @@ export default function AdminBeaconsMap({
             type="button"
             onClick={() => setFitAllSeq((s) => s + 1)}
             title="Ajuster la vue à toutes les balises"
-            className="min-h-[38px] px-2.5 rounded-xl text-xs font-semibold border bg-slate-900 hover:bg-slate-800 text-slate-200 border-slate-700 transition inline-flex items-center gap-1"
+            className="min-h-[38px] px-2.5 rounded-xl text-xs font-semibold border bg-[#181A1F] hover:bg-[#23252C] text-slate-200 border-white/[0.12] transition inline-flex items-center gap-1"
           >
             <CompassIcon size={14} /> Tout voir
           </button>
@@ -533,9 +533,9 @@ export default function AdminBeaconsMap({
       <div
         className={
           isFullscreen
-            ? 'fixed inset-0 z-[90] w-screen h-dvh bg-slate-950 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
-            : `relative z-0 isolate w-full h-[380px] sm:h-[460px] rounded-2xl overflow-hidden border shadow-inner bg-slate-950 ${
-                mapMode.type !== 'view' ? 'border-cyan-400/70' : 'border-slate-700'
+            ? 'fixed inset-0 z-[90] w-screen h-dvh bg-[#111214] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
+            : `relative z-0 isolate w-full h-[380px] sm:h-[460px] rounded-2xl overflow-hidden border shadow-inner bg-[#111214] ${
+                mapMode.type !== 'view' ? 'border-cyan-400/70' : 'border-white/[0.12]'
               }`
         }
       >
@@ -749,7 +749,7 @@ export default function AdminBeaconsMap({
                             onSelectBeacon(item.beacon.id);
                             onMapModeChange({ type: 'move', beaconId: item.beacon.id });
                           }}
-                          className="px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold inline-flex items-center gap-1"
+                          className="px-2.5 py-1.5 rounded-lg bg-[#FF3B00] hover:bg-[#D93200] text-white text-[11px] font-bold inline-flex items-center gap-1"
                         >
                           <MoveIcon size={12} /> Déplacer
                         </button>
@@ -833,7 +833,7 @@ export default function AdminBeaconsMap({
 
         {/* Bandeau contextuel : placement nouvelle balise */}
         {mapMode.type === 'new' && (
-          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-slate-950/92 backdrop-blur border border-cyan-400/60 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-[#111214]/95 backdrop-blur border border-cyan-400/60 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <MapPinIcon size={15} className="text-cyan-300 shrink-0" />
               <span className="font-semibold">
@@ -845,7 +845,7 @@ export default function AdminBeaconsMap({
             <button
               type="button"
               onClick={() => onMapModeChange({ type: 'view' })}
-              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold shrink-0"
+              className="px-2.5 py-1 rounded-lg bg-[#23252C] hover:bg-[#2F323B] text-slate-200 font-bold shrink-0"
             >
               OK
             </button>
@@ -854,7 +854,7 @@ export default function AdminBeaconsMap({
 
         {/* Bandeau contextuel : déplacement d'une balise existante */}
         {mapMode.type === 'move' && movingBeacon && (
-          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-slate-950/94 backdrop-blur border border-blue-400/70 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-[#111214]/95 backdrop-blur border border-blue-400/70 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               <MoveIcon size={15} className="text-blue-300 shrink-0" />
               <span className="font-semibold truncate">
@@ -879,7 +879,7 @@ export default function AdminBeaconsMap({
                   onCancelBeaconEdit(movingBeacon.id);
                   onMapModeChange({ type: 'view' });
                 }}
-                className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                className="px-2.5 py-1.5 rounded-lg bg-[#23252C] hover:bg-[#2F323B] text-slate-200 font-bold"
               >
                 Fermer
               </button>
@@ -889,7 +889,7 @@ export default function AdminBeaconsMap({
 
         {/* Alerte hors-ligne discrète */}
         {(tileOfflineError || gpsErrorMsg) && (
-          <div className="absolute bottom-6 right-2.5 z-[1000] max-w-[240px] bg-slate-950/90 text-white border border-slate-700 rounded-xl px-2.5 py-1.5 text-[11px] font-semibold shadow flex items-center gap-1.5 pointer-events-none">
+          <div className="absolute bottom-6 right-2.5 z-[1000] max-w-[240px] bg-[#111214]/92 text-white border border-white/[0.12] rounded-xl px-2.5 py-1.5 text-[11px] font-semibold shadow flex items-center gap-1.5 pointer-events-none">
             <WifiOffIcon size={13} className="shrink-0 text-amber-300" />
             <span>{gpsErrorMsg || 'Fond de carte indisponible.'}</span>
           </div>
@@ -912,8 +912,8 @@ export default function AdminBeaconsMap({
                 }}
                 className={`px-2.5 py-1 rounded-lg border font-semibold transition inline-flex items-center gap-1 ${
                   active
-                    ? 'bg-blue-600 text-white border-blue-400'
-                    : 'bg-slate-950/80 hover:bg-slate-900 text-amber-100 border-amber-500/40'
+                    ? 'bg-[#FF3B00] text-white border-[#FF3B00]'
+                    : 'bg-[#111214]/85 hover:bg-[#181A1F] text-amber-100 border-amber-500/40'
                 }`}
               >
                 <MapPinIcon size={12} /> {b.name}

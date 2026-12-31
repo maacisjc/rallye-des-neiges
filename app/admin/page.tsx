@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import AdminQrModal from '@/components/AdminQrModal';
 import AdminQrPrintSheet from '@/components/AdminQrPrintSheet';
+import CseMirusLogo from '@/components/CseMirusLogo';
 import type { AdminMapMode } from '@/components/AdminBeaconsMap';
 import {
   ActivityIcon,
@@ -25,7 +26,6 @@ import {
   LogOutIcon,
   MapPinIcon,
   MegaphoneIcon,
-  MountainIcon,
   MoveIcon,
   PlusIcon,
   PrinterIcon,
@@ -61,7 +61,7 @@ const AdminBeaconsMap = dynamic(() => import('@/components/AdminBeaconsMap'), {
   ssr: false,
   loading: () => (
     <div
-      className="w-full h-[380px] sm:h-[460px] rounded-2xl border border-slate-700 bg-slate-950 animate-pulse flex items-center justify-center text-sm font-medium text-slate-400"
+      className="w-full h-[380px] sm:h-[460px] rounded-lg border border-white/[0.08] bg-[#111214] animate-pulse flex items-center justify-center text-sm font-medium text-neutral-400"
       aria-label="Chargement de la carte des balises"
     >
       Chargement de la carte des balises…
@@ -98,25 +98,25 @@ const GAME_PHASE_STEPS: Array<{
     value: 'preparation',
     label: 'Préparation',
     shortLabel: 'Prép.',
-    activeClass: 'bg-slate-600 text-white border-slate-400',
+    activeClass: 'bg-[#2A2D36] text-white border-white/25',
   },
   {
     value: 'lobby',
     label: 'Lobby ouvert',
     shortLabel: 'Lobby',
-    activeClass: 'bg-amber-600 text-white border-amber-400',
+    activeClass: 'bg-amber-600 text-white border-amber-500',
   },
   {
     value: 'running',
     label: 'En course',
     shortLabel: 'Course',
-    activeClass: 'bg-emerald-600 text-white border-emerald-400',
+    activeClass: 'bg-[#FF3B00] text-white border-[#FF3B00]',
   },
   {
     value: 'finished',
     label: 'Terminé',
     shortLabel: 'Fin',
-    activeClass: 'bg-indigo-600 text-white border-indigo-400',
+    activeClass: 'bg-neutral-700 text-white border-neutral-500',
   },
 ];
 
@@ -1265,96 +1265,98 @@ export default function AdminPage() {
 
   if (loading) {
     return (
-      <div className="min-h-dvh bg-slate-950 text-slate-300 flex items-center justify-center gap-2.5 text-sm font-semibold">
-        <RefreshIcon size={18} className="animate-spin text-blue-400" />
+      <div className="min-h-dvh bg-[#111214] text-neutral-300 flex items-center justify-center gap-2.5 text-sm font-semibold">
+        <RefreshIcon size={18} className="animate-spin text-[#FF3B00]" />
         Vérification des droits organisateur…
       </div>
     );
   }
 
-  // Écran de connexion direct /admin (mode sombre OLED)
+  // Écran de connexion direct /admin (Carbone sobre Mirus Cor)
   if (!authorized) {
     return (
-      <div className="min-h-dvh bg-slate-950 text-white flex items-center justify-center px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-        <div className="max-w-sm w-full bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5 shadow-2xl">
-          <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-400 flex items-center justify-center shrink-0">
-              <LockIcon size={20} />
-            </div>
-            <div>
-              <h1 className="text-lg font-extrabold leading-tight">
-                {needsSetup ? 'Configuration Admin' : 'Espace Organisateur'}
-              </h1>
-              <p className="text-xs text-slate-400">Rallye des Neiges — San Sicario</p>
-            </div>
-          </div>
-
-          {needsSetup && (
-            <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-xl p-3">
-              Aucun mot de passe admin configuré en environnement : définis le mot de passe
-              organisateur (6 caractères minimum).
-            </p>
-          )}
-
-          <form onSubmit={handleAdminLogin} className="space-y-4">
-            <div>
-              <label
-                htmlFor="admin-password-input"
-                className="block text-xs font-bold uppercase tracking-wider text-slate-400 mb-1.5"
-              >
-                Mot de passe admin
-              </label>
-              <div className="relative">
-                <input
-                  id="admin-password-input"
-                  type={showLoginPassword ? 'text' : 'password'}
-                  required
-                  minLength={needsSetup ? 6 : 1}
-                  autoComplete={needsSetup ? 'new-password' : 'current-password'}
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full min-h-[48px] pl-4 pr-12 py-2.5 rounded-xl bg-slate-950 border border-slate-800 text-white text-base focus:border-blue-500 outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowLoginPassword((v) => !v)}
-                  aria-label={
-                    showLoginPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'
-                  }
-                  className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:text-white rounded-lg"
-                >
-                  {showLoginPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
-                </button>
+      <div className="min-h-dvh bg-[#111214] text-white flex items-center justify-center px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div className="max-w-sm w-full bg-[#181A1F] border border-white/[0.1] rounded-lg overflow-hidden shadow-2xl">
+          <div className="h-[3px] bg-[#FF3B00]" aria-hidden="true" />
+          <div className="p-6 space-y-5">
+            <div className="flex items-center gap-3">
+              <CseMirusLogo variant="admin" className="w-11 h-7 shrink-0" />
+              <div>
+                <h1 className="text-lg font-extrabold leading-tight flex items-center gap-1.5">
+                  <LockIcon size={16} className="text-[#FF3B00]" />
+                  {needsSetup ? 'Configuration Admin' : 'Admin'}
+                </h1>
+                <p className="text-xs text-neutral-400">Rallye des Neiges — San Sicario</p>
               </div>
             </div>
 
-            {loginError && (
-              <p
-                role="alert"
-                className="text-xs font-semibold text-red-300 bg-red-500/10 border border-red-500/30 rounded-xl px-3 py-2"
-              >
-                {loginError}
+            {needsSetup && (
+              <p className="text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded-md p-3">
+                Aucun mot de passe admin configuré en environnement : définis le mot de passe
+                organisateur (6 caractères minimum).
               </p>
             )}
 
-            <button
-              type="submit"
-              disabled={submittingLogin}
-              className="w-full min-h-[48px] bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl text-sm font-bold transition flex items-center justify-center gap-2"
-            >
-              {submittingLogin ? (
-                <>
-                  <RefreshIcon size={16} className="animate-spin" />
-                  Vérification…
-                </>
-              ) : needsSetup ? (
-                'Configurer et ouvrir'
-              ) : (
-                'Ouvrir la console'
+            <form onSubmit={handleAdminLogin} className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-password-input"
+                  className="block text-xs font-bold uppercase tracking-wider text-neutral-400 mb-1.5"
+                >
+                  Mot de passe admin
+                </label>
+                <div className="relative">
+                  <input
+                    id="admin-password-input"
+                    type={showLoginPassword ? 'text' : 'password'}
+                    required
+                    minLength={needsSetup ? 6 : 1}
+                    autoComplete={needsSetup ? 'new-password' : 'current-password'}
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full min-h-[48px] pl-4 pr-12 py-2.5 rounded-md bg-[#111214] border border-white/10 text-white text-base focus:border-[#FF3B00] outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((v) => !v)}
+                    aria-label={
+                      showLoginPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'
+                    }
+                    className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] flex items-center justify-center text-neutral-400 hover:text-white rounded-md"
+                  >
+                    {showLoginPassword ? <EyeOffIcon size={18} /> : <EyeIcon size={18} />}
+                  </button>
+                </div>
+              </div>
+
+              {loginError && (
+                <p
+                  role="alert"
+                  className="text-xs font-semibold text-red-300 bg-red-500/10 border border-red-500/30 rounded-md px-3 py-2"
+                >
+                  {loginError}
+                </p>
               )}
-            </button>
-          </form>
+
+              <button
+                type="submit"
+                disabled={submittingLogin}
+                className="w-full min-h-[48px] bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-50 text-white rounded-md text-sm font-bold transition flex items-center justify-center gap-2"
+              >
+                {submittingLogin ? (
+                  <>
+                    <RefreshIcon size={16} className="animate-spin" />
+                    Vérification…
+                  </>
+                ) : needsSetup ? (
+                  'Configurer et ouvrir'
+                ) : (
+                  'Ouvrir la console'
+                )}
+              </button>
+            </form>
+          </div>
         </div>
       </div>
     );
@@ -1538,40 +1540,52 @@ export default function AdminPage() {
     },
   ];
 
+  const activePhasePill =
+    currentPhase === 'running'
+      ? { label: 'En course', cls: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' }
+      : currentPhase === 'lobby'
+        ? { label: 'Lobby', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
+        : currentPhase === 'finished'
+          ? { label: 'Terminé', cls: 'bg-white/10 text-neutral-300 border-white/15' }
+          : { label: 'Préparation', cls: 'bg-white/10 text-neutral-300 border-white/15' };
+
   return (
-    <div className="min-h-dvh bg-slate-950 text-white pb-[max(4rem,env(safe-area-inset-bottom))] print:min-h-0 print:bg-white print:pb-0">
-      {/* Header sticky OLED */}
+    <div className="min-h-dvh bg-[#111214] text-[#F3F4F6] pb-[max(4rem,env(safe-area-inset-bottom))] print:min-h-0 print:bg-white print:pb-0">
+      {/* Header sticky sobre Carbone + filet Mirus Vermillon 3px */}
       <header
-        className={`sticky top-0 z-40 w-full bg-slate-950 border-b border-slate-800 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] ${
+        className={`sticky top-0 z-40 w-full bg-[#16181C] border-b border-white/[0.08] pt-[env(safe-area-inset-top)] ${
           showPrintSheet ? 'print:hidden' : ''
         }`}
       >
-        <div className="max-w-3xl mx-auto space-y-2.5 pb-2.5">
+        <div className="h-[3px] bg-[#FF3B00]" aria-hidden="true" />
+        <div className="max-w-3xl mx-auto px-4 pt-3 space-y-2.5 pb-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-blue-600/20 border border-blue-500/40 text-blue-400 flex items-center justify-center shrink-0">
-                <MountainIcon size={18} />
-              </div>
+              <CseMirusLogo variant="admin" className="w-10 h-6 shrink-0" />
               <div className="min-w-0">
-                <h1 className="font-extrabold text-sm sm:text-base text-white truncate">
-                  <span className="sm:hidden inline-flex items-center gap-1">
-                    Admin
+                <div className="flex items-center gap-2">
+                  <h1 className="font-extrabold text-sm sm:text-base text-white truncate inline-flex items-center gap-1.5">
+                    <span>Admin</span>
                     <button
                       type="button"
                       onClick={() => setAutoRefresh((v) => !v)}
                       aria-label={autoRefresh ? 'Mettre en pause le suivi' : 'Reprendre le suivi'}
-                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
+                      className="sm:hidden inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full"
                     >
                       <span
                         className={`h-2 w-2 rounded-full ${
-                          autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                          autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-500'
                         }`}
                       />
                     </button>
+                  </h1>
+                  <span
+                    className={`hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-mono font-semibold border ${activePhasePill.cls}`}
+                  >
+                    ● {activePhasePill.label}
                   </span>
-                  <span className="hidden sm:inline">Admin — Rallye des Neiges</span>
-                </h1>
-                <p className="text-[11px] text-slate-400 tabular-nums">
+                </div>
+                <p className="text-[11px] text-neutral-400 tabular-nums">
                   {plural(courseBeacons.length, 'balise')} • {plural(clues.length, 'indice')} •{' '}
                   {plural(gameTeams.length, 'équipe')}
                   {testTeams.length > 0 && (
@@ -1592,15 +1606,15 @@ export default function AdminPage() {
                 type="button"
                 onClick={() => setAutoRefresh((v) => !v)}
                 aria-label={autoRefresh ? 'Mettre en pause le suivi' : 'Reprendre le suivi'}
-                className={`hidden sm:flex min-h-[44px] px-2.5 rounded-xl text-[11px] font-bold border transition items-center gap-1.5 ${
+                className={`hidden sm:flex min-h-[40px] px-2.5 rounded-md text-[11px] font-bold border transition items-center gap-1.5 ${
                   autoRefresh
-                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
-                    : 'bg-slate-900 text-slate-400 border-slate-700'
+                    ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
+                    : 'bg-[#1E2026] text-neutral-400 border-white/10'
                 }`}
               >
                 <span
                   className={`w-2 h-2 rounded-full ${
-                    autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-slate-500'
+                    autoRefresh ? 'bg-emerald-400 animate-pulse' : 'bg-neutral-500'
                   }`}
                 />
                 <span className="tabular-nums">{autoRefresh ? 'Live 18s' : 'Pause'}</span>
@@ -1610,7 +1624,7 @@ export default function AdminPage() {
                 disabled={refreshing}
                 onClick={() => void fetchAdminData()}
                 aria-label="Rafraîchir les données"
-                className="min-h-[44px] min-w-[44px] px-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-60 rounded-xl flex items-center justify-center"
+                className="min-h-[40px] min-w-[40px] px-2.5 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 disabled:opacity-60 rounded-md flex items-center justify-center text-neutral-200 transition"
               >
                 <RefreshIcon size={16} className={refreshing ? 'animate-spin' : ''} />
               </button>
@@ -1619,14 +1633,14 @@ export default function AdminPage() {
                 onClick={() => void handleAdminLogout()}
                 aria-label="Quitter l'admin"
                 title="Quitter"
-                className="min-h-[44px] min-w-[44px] px-2.5 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-400 hover:text-white rounded-xl flex items-center justify-center"
+                className="min-h-[40px] min-w-[40px] px-2.5 bg-[#1E2026] hover:bg-red-500/20 border border-white/10 text-neutral-400 hover:text-red-300 rounded-md flex items-center justify-center transition"
               >
                 <LogOutIcon size={16} />
               </button>
             </div>
           </div>
 
-          {/* Onglets de navigation */}
+          {/* Onglets de navigation sobres */}
           <nav aria-label="Sections administration" className="grid grid-cols-4 gap-1">
             {tabs.map((tab) => {
               const isActive = activeTab === tab.id;
@@ -1635,10 +1649,10 @@ export default function AdminPage() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative min-h-[44px] px-1 sm:px-2 rounded-xl text-[11px] sm:text-xs font-bold border transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                  className={`relative min-h-[42px] px-1 sm:px-2 rounded-md text-[11px] sm:text-xs font-bold border transition flex items-center justify-center gap-1 whitespace-nowrap ${
                     isActive
-                      ? 'bg-blue-600 text-white border-blue-500'
-                      : 'bg-slate-900 text-slate-400 border-slate-800 hover:text-white hover:border-slate-700'
+                      ? 'bg-[#FF3B00] text-white border-[#FF3B00]'
+                      : 'bg-[#111214] text-neutral-400 border-white/[0.08] hover:text-white hover:border-white/20'
                   }`}
                 >
                   <span className="shrink-0">{tab.icon}</span>
@@ -1646,19 +1660,21 @@ export default function AdminPage() {
                   {tab.warnBadge !== undefined ? (
                     <span
                       title={`${plural(tab.warnBadge, 'équipe')} sans parcours`}
-                      className="inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums bg-amber-500 text-slate-950"
+                      className="inline-flex px-1.5 py-0.5 rounded text-[10px] font-extrabold tabular-nums bg-amber-500 text-[#0E0E0E]"
                     >
                       !{tab.warnBadge}
                     </span>
                   ) : (
                     tab.badge !== undefined && (
                       <span
-                        className={`hidden sm:inline-flex px-1.5 py-0.5 rounded-md text-[10px] font-bold tabular-nums ${
+                        className={`hidden sm:inline-flex px-1.5 py-0.5 rounded text-[10px] font-bold tabular-nums ${
                           tab.id === 'live' && gameGpsAlerts.length > 0
-                            ? 'bg-amber-500/25 text-amber-200'
+                            ? isActive
+                              ? 'bg-black/25 text-white'
+                              : 'bg-[#FF3B00]/20 text-[#FF7A52]'
                             : isActive
                               ? 'bg-white/20 text-white'
-                              : 'bg-slate-800 text-slate-300'
+                              : 'bg-white/[0.08] text-neutral-300'
                         }`}
                       >
                         {tab.badge}
@@ -1686,7 +1702,7 @@ export default function AdminPage() {
                   ? 'bg-amber-500/10 border-amber-500/40 text-amber-200'
                   : statusMsg.tone === 'success'
                     ? 'bg-emerald-500/10 border-emerald-500/40 text-emerald-200'
-                    : 'bg-slate-900 border-slate-700 text-slate-200'
+                    : 'bg-[#181A1F] border-white/[0.12] text-slate-200'
             }`}
           >
             <div className="flex items-center gap-2 min-w-0">
@@ -1713,7 +1729,7 @@ export default function AdminPage() {
           <div className="space-y-5">
             {/* KPI rapides */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+              <div className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
                   Équipes
                 </p>
@@ -1730,7 +1746,7 @@ export default function AdminPage() {
                   </p>
                 ) : null}
               </div>
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+              <div className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
                   Arrivées (Fût)
                 </p>
@@ -1738,11 +1754,11 @@ export default function AdminPage() {
                   {arrivedTeamsCount}
                 </p>
               </div>
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+              <div className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
                   Scans validés
                 </p>
-                <p className="text-2xl font-extrabold text-blue-400 mt-1 tabular-nums">
+                <p className="text-2xl font-extrabold text-[#FF7A52] mt-1 tabular-nums">
                   {scansCount}
                 </p>
                 {testScansCount > 0 && (
@@ -1751,7 +1767,7 @@ export default function AdminPage() {
                   </p>
                 )}
               </div>
-              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-3.5">
+              <div className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-3.5">
                 <p className="text-[11px] uppercase tracking-wider text-slate-400 font-semibold">
                   Alertes GPS
                 </p>
@@ -1772,7 +1788,7 @@ export default function AdminPage() {
 
             {/* Panneau « Prêt à lancer ? » (visible avant le top départ) */}
             {(currentPhase === 'preparation' || currentPhase === 'lobby') && (
-              <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+              <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <h2 className="text-base font-bold flex items-center gap-2">
@@ -1811,7 +1827,7 @@ export default function AdminPage() {
                         key={check.id}
                         className={`rounded-xl px-3 py-2.5 border text-xs flex items-center justify-between gap-2 ${
                           check.ok
-                            ? 'bg-slate-950/70 border-slate-800 text-slate-300'
+                            ? 'bg-[#111214]/80 border-white/[0.08] text-slate-300'
                             : check.severity === 'critical'
                               ? 'bg-red-950/30 border-red-500/35 text-red-200'
                               : 'bg-amber-950/25 border-amber-500/30 text-amber-200'
@@ -1828,7 +1844,7 @@ export default function AdminPage() {
                           <button
                             type="button"
                             onClick={() => setActiveTab(check.tab!)}
-                            className="shrink-0 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold"
+                            className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#23252C] hover:bg-[#2F323B] text-white text-[11px] font-bold"
                           >
                             Corriger
                           </button>
@@ -1841,11 +1857,11 @@ export default function AdminPage() {
             )}
 
             {/* CYCLE DE VIE UNIFIÉ : Préparation → Lobby ouvert → En course → Terminé */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold flex items-center gap-2">
-                    <FlagIcon size={17} className="text-blue-400" />
+                    <FlagIcon size={17} className="text-[#FF7A52]" />
                     Pilotage de la partie
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
@@ -1854,7 +1870,7 @@ export default function AdminPage() {
                 </div>
                 <Link
                   href="/lobby?preview=1"
-                  className="min-h-[36px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1.5"
+                  className="min-h-[36px] px-3 rounded-lg bg-[#23252C] hover:bg-[#2F323B] border border-white/[0.12] text-[11px] font-semibold text-slate-200 inline-flex items-center gap-1.5"
                 >
                   <EyeIcon size={14} /> Aperçu lobby
                 </Link>
@@ -1878,7 +1894,7 @@ export default function AdminPage() {
                       className={`min-h-[46px] px-2 rounded-xl text-[11px] sm:text-xs font-bold border transition disabled:opacity-50 flex flex-col items-center justify-center ${
                         isActive
                           ? step.activeClass
-                          : 'bg-slate-950 border-slate-800 text-slate-400 hover:text-white hover:border-slate-600'
+                          : 'bg-[#111214] border-white/[0.08] text-slate-400 hover:text-white hover:border-slate-600'
                       }`}
                     >
                       <span className="text-[9px] opacity-75 tabular-nums">{idx + 1}/4</span>
@@ -1927,7 +1943,7 @@ export default function AdminPage() {
                   </button>
                 )}
                 {currentPhase === 'finished' && (
-                  <div className="min-h-[48px] px-4 rounded-xl bg-slate-800 border border-slate-700 text-slate-200 text-sm font-bold flex items-center justify-center gap-2">
+                  <div className="min-h-[48px] px-4 rounded-xl bg-[#23252C] border border-white/[0.12] text-slate-200 text-sm font-bold flex items-center justify-center gap-2">
                     <TrophyIcon size={16} className="text-amber-400" />
                     Rallye clôturé
                   </div>
@@ -1947,7 +1963,7 @@ export default function AdminPage() {
                   }}
                   className={`min-h-[48px] px-4 rounded-xl border text-sm font-bold transition disabled:opacity-60 flex items-center justify-center gap-2 ${
                     gameSettings.registrations_open
-                      ? 'bg-slate-950 border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10'
+                      ? 'bg-[#111214] border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10'
                       : 'bg-red-500/10 border-red-500/40 text-red-200 hover:bg-red-500/20'
                   }`}
                 >
@@ -1960,7 +1976,7 @@ export default function AdminPage() {
 
               {/* Horaires (départ & fin) + Pénalité GPS */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl p-3 space-y-2">
                   <label
                     htmlFor="planned-start-input"
                     className="block text-[11px] uppercase tracking-wider font-semibold text-slate-400"
@@ -1976,7 +1992,7 @@ export default function AdminPage() {
                         plannedStartDirtyRef.current = true;
                         setPlannedStartInput(e.target.value);
                       }}
-                      className="flex-1 min-w-0 min-h-[42px] px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-blue-500"
+                      className="flex-1 min-w-0 min-h-[42px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs text-white outline-none focus:border-[#FF3B00]"
                     />
                     <button
                       type="button"
@@ -1995,14 +2011,14 @@ export default function AdminPage() {
                         );
                       }}
                       aria-label="Enregistrer heure de départ"
-                      className="min-h-[42px] px-3 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-xs font-bold shrink-0"
+                      className="min-h-[42px] px-3 rounded-lg bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-60 text-xs font-bold shrink-0"
                     >
                       <SaveIcon size={14} />
                     </button>
                   </div>
                 </div>
 
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 space-y-2">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl p-3 space-y-2">
                   <label
                     htmlFor="planned-end-input"
                     className="block text-[11px] uppercase tracking-wider font-semibold text-slate-400"
@@ -2018,7 +2034,7 @@ export default function AdminPage() {
                         plannedEndDirtyRef.current = true;
                         setPlannedEndInput(e.target.value);
                       }}
-                      className="flex-1 min-w-0 min-h-[42px] px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-xs text-white outline-none focus:border-blue-500"
+                      className="flex-1 min-w-0 min-h-[42px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs text-white outline-none focus:border-[#FF3B00]"
                     />
                     <button
                       type="button"
@@ -2037,7 +2053,7 @@ export default function AdminPage() {
                         );
                       }}
                       aria-label="Enregistrer heure de fin"
-                      className="min-h-[42px] px-3 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-xs font-bold shrink-0"
+                      className="min-h-[42px] px-3 rounded-lg bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-60 text-xs font-bold shrink-0"
                     >
                       <SaveIcon size={14} />
                     </button>
@@ -2045,7 +2061,7 @@ export default function AdminPage() {
                 </div>
               </div>
 
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="bg-[#111214] border border-white/[0.08] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <label
                     htmlFor="gps-penalty-input"
@@ -2068,7 +2084,7 @@ export default function AdminPage() {
                       gpsPenaltyDirtyRef.current = true;
                       setGpsPenaltyInput(e.target.value);
                     }}
-                    className="w-20 min-h-[40px] px-2.5 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono text-white text-center outline-none focus:border-blue-500"
+                    className="w-20 min-h-[40px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-sm font-mono text-white text-center outline-none focus:border-[#FF3B00]"
                   />
                   <button
                     type="button"
@@ -2084,7 +2100,7 @@ export default function AdminPage() {
                         `Pénalité GPS par défaut réglée à +${mins} min.`
                       );
                     }}
-                    className="min-h-[40px] px-3 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold"
+                    className="min-h-[40px] px-3 rounded-lg bg-[#23252C] hover:bg-[#2F323B] text-xs font-bold"
                   >
                     Enregistrer
                   </button>
@@ -2093,7 +2109,7 @@ export default function AdminPage() {
             </section>
 
             {/* Diffusion d'annonce en live (Broadcast) */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
               <div>
                 <h2 className="text-base font-bold flex items-center gap-2">
                   <MegaphoneIcon size={17} className="text-orange-400" />
@@ -2114,7 +2130,7 @@ export default function AdminPage() {
                     setBroadcastInput(e.target.value);
                   }}
                   placeholder="Ex : Télésiège Fraiteve fermé — retour au village pour 16h00."
-                  className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-slate-950 border border-slate-800 text-sm text-white outline-none focus:border-orange-500"
+                  className="flex-1 min-h-[44px] px-3.5 rounded-xl bg-[#111214] border border-white/[0.08] text-sm text-white outline-none focus:border-orange-500"
                 />
                 <button
                   type="button"
@@ -2139,7 +2155,7 @@ export default function AdminPage() {
                         'Annonce retirée.'
                       )
                     }
-                    className="min-h-[44px] px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-slate-300 shrink-0"
+                    className="min-h-[44px] px-3 rounded-xl bg-[#23252C] hover:bg-[#2F323B] text-xs font-semibold text-slate-300 shrink-0"
                   >
                     Effacer
                   </button>
@@ -2171,7 +2187,7 @@ export default function AdminPage() {
                   {gameGpsAlerts.map((alert) => (
                     <div
                       key={alert.id}
-                      className="bg-slate-950/90 border border-amber-500/25 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
+                      className="bg-[#111214]/90 border border-amber-500/25 rounded-xl px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
                     >
                       <div className="min-w-0">
                         <span className="font-bold text-white">{alert.team_name}</span>{' '}
@@ -2197,7 +2213,7 @@ export default function AdminPage() {
                               type="button"
                               disabled={updatingAlertId === alert.id}
                               onClick={() => void handleConfirmGpsAlert(alert.id, false)}
-                              className="min-h-[36px] px-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold"
+                              className="min-h-[36px] px-2.5 rounded-lg bg-[#23252C] hover:bg-[#2F323B] text-slate-200 font-bold"
                             >
                               Annuler
                             </button>
@@ -2222,7 +2238,7 @@ export default function AdminPage() {
             )}
 
             {/* Classement en direct (Arrivées en tête par temps net, puis progression) */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="text-base font-bold tabular-nums">
@@ -2236,7 +2252,7 @@ export default function AdminPage() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('teams')}
-                  className="min-h-[44px] px-3 text-xs font-semibold text-blue-400 hover:text-blue-300 shrink-0"
+                  className="min-h-[44px] px-3 text-xs font-semibold text-[#FF7A52] hover:text-[#FF7A52] shrink-0"
                 >
                   Gérer
                 </button>
@@ -2246,7 +2262,7 @@ export default function AdminPage() {
                   Aucune équipe du jeu inscrite pour le moment.
                 </p>
               ) : (
-                <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/80 overflow-hidden">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl divide-y divide-white/[0.07]/80 overflow-hidden">
                   {gameTeams.map((t, idx) => {
                     const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
                     const arrived = Boolean(t.finished_at);
@@ -2254,7 +2270,7 @@ export default function AdminPage() {
                       <Link
                         key={t.id}
                         href={`/admin/teams/${t.id}`}
-                        className="min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-900/70 transition"
+                        className="min-h-[54px] px-4 py-3 flex items-center justify-between gap-3 hover:bg-[#181A1F]/70 transition"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <span
@@ -2265,7 +2281,7 @@ export default function AdminPage() {
                                   ? 'bg-slate-400/20 text-slate-200 border-slate-400/40'
                                   : (arrived || t.current_step > 0) && idx === 2
                                     ? 'bg-orange-500/20 text-orange-300 border-orange-500/40'
-                                    : 'bg-slate-900 text-slate-400 border-slate-700'
+                                    : 'bg-[#181A1F] text-slate-400 border-white/[0.12]'
                             }`}
                           >
                             #{idx + 1}
@@ -2302,7 +2318,7 @@ export default function AdminPage() {
                               className={`text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums ${
                                 total === 0
                                   ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                                  : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                                  : 'bg-[#FF3B00]/15 border-[#FF3B00]/40 text-[#FF7A52]'
                               }`}
                             >
                               {total === 0 ? 'Sans parcours' : `${t.current_step}/${total}`}
@@ -2348,7 +2364,7 @@ export default function AdminPage() {
 
         {/* ONGLET 2 : BALISES & QR (BOUCLE ORDONNÉE + 4 DÉPARTS + ARRIVÉE) */}
         {activeTab === 'beacons' && (
-          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-5">
+          <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
               <div>
                 <h2 className="text-lg font-bold tabular-nums">
@@ -2370,7 +2386,7 @@ export default function AdminPage() {
                   <button
                     type="button"
                     onClick={toggleAllBeacons}
-                    className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold flex items-center gap-1.5"
+                    className="min-h-[44px] px-3 bg-[#23252C] hover:bg-[#2F323B] rounded-xl text-xs font-semibold flex items-center gap-1.5"
                   >
                     {allBeaconsExpanded ? (
                       <>
@@ -2452,7 +2468,7 @@ export default function AdminPage() {
               </div>
 
               {arrivalBeacon && (
-                <div className="bg-slate-950 border border-purple-500/35 rounded-xl p-3.5 space-y-3">
+                <div className="bg-[#111214] border border-purple-500/35 rounded-xl p-3.5 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-purple-600 text-white">
@@ -2466,7 +2482,7 @@ export default function AdminPage() {
                           GPS contrôle OK
                         </span>
                       ) : (
-                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-slate-800 text-slate-300 border-slate-700">
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border bg-[#23252C] text-slate-300 border-white/[0.12]">
                           GPS optionnel
                         </span>
                       )}
@@ -2475,7 +2491,7 @@ export default function AdminPage() {
                       <button
                         type="button"
                         onClick={() => void handleCopyNfcUrl(arrivalBeacon)}
-                        className="min-h-[40px] px-2.5 bg-slate-800 hover:bg-slate-700 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                        className="min-h-[40px] px-2.5 bg-[#23252C] hover:bg-[#2F323B] rounded-lg text-xs font-semibold inline-flex items-center gap-1"
                       >
                         {copiedId === arrivalBeacon.id ? (
                           <>
@@ -2490,7 +2506,7 @@ export default function AdminPage() {
                       <button
                         type="button"
                         onClick={() => handleCalibrateBeaconGps(arrivalBeacon)}
-                        className="min-h-[40px] px-2.5 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                        className="min-h-[40px] px-2.5 bg-[#FF3B00]/15 hover:bg-[#FF3B00]/25 border border-[#FF3B00]/40 text-[#FF9E80] rounded-lg text-xs font-semibold inline-flex items-center gap-1"
                       >
                         <LocateIcon size={13} /> Calibrer GPS
                       </button>
@@ -2518,8 +2534,8 @@ export default function AdminPage() {
             {/* Formulaire d'ajout de balise de boucle synchronisé avec la carte */}
             <form
               onSubmit={handleCreateBeacon}
-              className={`bg-slate-950 border rounded-xl p-4 space-y-3 transition ${
-                mapMode.type === 'new' ? 'border-cyan-500/60' : 'border-slate-800'
+              className={`bg-[#111214] border rounded-xl p-4 space-y-3 transition ${
+                mapMode.type === 'new' ? 'border-cyan-500/60' : 'border-white/[0.08]'
               }`}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2541,7 +2557,7 @@ export default function AdminPage() {
                     className={`min-h-[36px] px-3 rounded-lg text-xs font-semibold border transition inline-flex items-center gap-1.5 ${
                       mapMode.type === 'new'
                         ? 'bg-cyan-600 text-white border-cyan-400'
-                        : 'bg-slate-900 hover:bg-slate-800 text-cyan-300 border-cyan-500/35'
+                        : 'bg-[#181A1F] hover:bg-[#23252C] text-cyan-300 border-cyan-500/35'
                     }`}
                   >
                     <MapPinIcon size={13} />
@@ -2554,7 +2570,7 @@ export default function AdminPage() {
                         setNewBeaconLat('');
                         setNewBeaconLng('');
                       }}
-                      className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white bg-slate-900 border border-slate-800"
+                      className="min-h-[36px] px-2.5 rounded-lg text-xs font-semibold text-slate-400 hover:text-white bg-[#181A1F] border border-white/[0.08]"
                     >
                       Effacer coords
                     </button>
@@ -2574,7 +2590,7 @@ export default function AdminPage() {
                     value={newBeaconName}
                     onChange={(e) => setNewBeaconName(e.target.value)}
                     placeholder="Ex : Balise Sapin"
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm focus:border-blue-500 outline-none"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#181A1F] border border-white/[0.08] text-sm focus:border-[#FF3B00] outline-none"
                   />
                 </div>
                 <div>
@@ -2587,7 +2603,7 @@ export default function AdminPage() {
                     value={newBeaconLat}
                     onChange={(e) => setNewBeaconLat(e.target.value)}
                     placeholder="44.9580"
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#181A1F] border border-white/[0.08] text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
                   />
                 </div>
                 <div>
@@ -2600,7 +2616,7 @@ export default function AdminPage() {
                     value={newBeaconLng}
                     onChange={(e) => setNewBeaconLng(e.target.value)}
                     placeholder="6.8030"
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#181A1F] border border-white/[0.08] text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
                   />
                 </div>
                 <div>
@@ -2613,14 +2629,14 @@ export default function AdminPage() {
                     value={newBeaconAlt}
                     onChange={(e) => setNewBeaconAlt(e.target.value)}
                     placeholder="2150"
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-slate-900 border border-slate-800 text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#181A1F] border border-white/[0.08] text-sm font-mono tabular-nums outline-none focus:border-cyan-500"
                   />
                 </div>
               </div>
               <button
                 type="submit"
                 disabled={creatingBeacon}
-                className="min-h-[44px] px-4 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
+                className="min-h-[44px] px-4 bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-50 rounded-xl text-xs font-bold transition inline-flex items-center gap-1.5"
               >
                 <PlusIcon size={15} />
                 {creatingBeacon ? 'Ajout…' : 'Ajouter à la boucle'}
@@ -2646,18 +2662,18 @@ export default function AdminPage() {
                   return (
                     <div
                       key={b.id}
-                      className={`bg-slate-950 border rounded-xl overflow-hidden transition ${
+                      className={`bg-[#111214] border rounded-xl overflow-hidden transition ${
                         isMovingThis
-                          ? 'border-blue-400/80'
+                          ? 'border-[#FF3B00]/80'
                           : isGpsDirty
                             ? 'border-amber-500/60'
                             : b.is_start_point
                               ? 'border-sky-500/60'
                               : isSelected
-                                ? 'border-blue-500/60'
+                                ? 'border-[#FF3B00]/60'
                                 : zone.hasCoords && !zone.inZone
                                   ? 'border-orange-500/45'
-                                  : 'border-slate-800'
+                                  : 'border-white/[0.08]'
                       }`}
                     >
                       <div className="p-3.5 flex flex-wrap items-center justify-between gap-2">
@@ -2684,7 +2700,7 @@ export default function AdminPage() {
                                 : b.is_start_point
                                   ? 'bg-sky-600 text-white ring-2 ring-amber-300'
                                   : !zone.hasCoords
-                                    ? 'bg-slate-800 text-slate-300 border border-slate-600'
+                                    ? 'bg-[#23252C] text-slate-300 border border-slate-600'
                                     : zone.inZone
                                       ? 'bg-emerald-600 text-white'
                                       : 'bg-orange-600 text-white'
@@ -2734,7 +2750,7 @@ export default function AdminPage() {
                             onClick={() => void handleReorderBeacon(b.id, 'up')}
                             aria-label="Monter dans la boucle"
                             title="Monter dans la boucle"
-                            className="min-h-[40px] min-w-[36px] bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
+                            className="min-h-[40px] min-w-[36px] bg-[#181A1F] hover:bg-[#23252C] border border-white/[0.08] disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
                           >
                             <ChevronUpIcon size={14} />
                           </button>
@@ -2746,7 +2762,7 @@ export default function AdminPage() {
                             onClick={() => void handleReorderBeacon(b.id, 'down')}
                             aria-label="Descendre dans la boucle"
                             title="Descendre dans la boucle"
-                            className="min-h-[40px] min-w-[36px] bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
+                            className="min-h-[40px] min-w-[36px] bg-[#181A1F] hover:bg-[#23252C] border border-white/[0.08] disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
                           >
                             <ChevronDownIcon size={14} />
                           </button>
@@ -2768,7 +2784,7 @@ export default function AdminPage() {
                             className={`min-h-[40px] px-2 rounded-lg text-xs font-bold border inline-flex items-center gap-1 transition disabled:opacity-35 ${
                               b.is_start_point
                                 ? 'bg-sky-600 text-white border-sky-400'
-                                : 'bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700'
+                                : 'bg-[#181A1F] hover:bg-[#23252C] text-slate-300 border-white/[0.12]'
                             }`}
                           >
                             <StarIcon size={13} />
@@ -2789,9 +2805,9 @@ export default function AdminPage() {
                             }
                             className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 transition ${
                               isMovingThis
-                                ? 'bg-blue-600 text-white border-blue-400'
+                                ? 'bg-[#FF3B00] text-white border-[#FF3B00]'
                                 : zone.hasCoords
-                                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                                  ? 'bg-[#23252C] hover:bg-[#2F323B] text-slate-200 border-white/[0.12]'
                                   : 'bg-amber-600/20 hover:bg-amber-600/30 text-amber-200 border-amber-500/40'
                             }`}
                           >
@@ -2809,12 +2825,12 @@ export default function AdminPage() {
                       </div>
 
                       {isExpanded && (
-                        <div className="px-3.5 pb-4 pt-3 border-t border-slate-800/80 space-y-3">
+                        <div className="px-3.5 pb-4 pt-3 border-t border-white/[0.08]/80 space-y-3">
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
                               onClick={() => void handleCopyNfcUrl(b)}
-                              className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                              className="min-h-[44px] px-3 bg-[#23252C] hover:bg-[#2F323B] rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                             >
                               {copiedId === b.id ? (
                                 <>
@@ -2831,7 +2847,7 @@ export default function AdminPage() {
                               onClick={() => handleStartMoveBeaconOnMap(b.id)}
                               className={`min-h-[44px] px-3 border rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 transition ${
                                 isMovingThis
-                                  ? 'bg-blue-600 text-white border-blue-400'
+                                  ? 'bg-[#FF3B00] text-white border-[#FF3B00]'
                                   : 'bg-cyan-600/20 hover:bg-cyan-600/30 border-cyan-500/40 text-cyan-200'
                               }`}
                             >
@@ -2845,7 +2861,7 @@ export default function AdminPage() {
                             <button
                               type="button"
                               onClick={() => handleCalibrateBeaconGps(b)}
-                              className="min-h-[44px] px-3 bg-blue-600/20 hover:bg-blue-600/30 border border-blue-500/40 text-blue-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
+                              className="min-h-[44px] px-3 bg-[#FF3B00]/15 hover:bg-[#FF3B00]/25 border border-[#FF3B00]/40 text-[#FF9E80] rounded-xl text-xs font-semibold inline-flex items-center gap-1.5"
                             >
                               <LocateIcon size={14} /> Calibrer ici (GPS + alt.)
                             </button>
@@ -2863,7 +2879,7 @@ export default function AdminPage() {
                             )}
                           </div>
 
-                          <p className="text-[11px] font-mono text-slate-400 break-all bg-slate-900/70 px-2.5 py-1.5 rounded-lg">
+                          <p className="text-[11px] font-mono text-slate-400 break-all bg-[#181A1F]/70 px-2.5 py-1.5 rounded-lg">
                             /scan?token={b.token}
                           </p>
 
@@ -2881,7 +2897,7 @@ export default function AdminPage() {
                                 }));
                               }}
                               placeholder="Latitude"
-                              className="min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono tabular-nums outline-none"
+                              className="min-h-[44px] px-3 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs font-mono tabular-nums outline-none"
                             />
                             <input
                               type="number"
@@ -2896,7 +2912,7 @@ export default function AdminPage() {
                                 }));
                               }}
                               placeholder="Longitude"
-                              className="min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono tabular-nums outline-none"
+                              className="min-h-[44px] px-3 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs font-mono tabular-nums outline-none"
                             />
                             <input
                               type="number"
@@ -2911,7 +2927,7 @@ export default function AdminPage() {
                                 }));
                               }}
                               placeholder="Altitude (m)"
-                              className="min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-xs font-mono tabular-nums outline-none"
+                              className="min-h-[44px] px-3 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs font-mono tabular-nums outline-none"
                             />
                             <button
                               type="button"
@@ -2920,7 +2936,7 @@ export default function AdminPage() {
                               className={`min-h-[44px] px-3 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-50 ${
                                 isGpsDirty
                                   ? 'bg-amber-600 hover:bg-amber-500 text-white'
-                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                                  : 'bg-[#23252C] hover:bg-[#2F323B] text-slate-200'
                               }`}
                             >
                               <SaveIcon size={14} />{' '}
@@ -2928,12 +2944,12 @@ export default function AdminPage() {
                             </button>
                           </div>
 
-                          <div className="pt-3 mt-2 border-t border-slate-800/80 flex items-center justify-between gap-2">
+                          <div className="pt-3 mt-2 border-t border-white/[0.08]/80 flex items-center justify-between gap-2">
                             {isGpsDirty ? (
                               <button
                                 type="button"
                                 onClick={() => handleCancelBeaconEdit(b.id)}
-                                className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl text-xs font-semibold"
+                                className="min-h-[44px] px-3 bg-[#23252C] hover:bg-[#2F323B] text-slate-300 rounded-xl text-xs font-semibold"
                               >
                                 Annuler modification GPS
                               </button>
@@ -2960,7 +2976,7 @@ export default function AdminPage() {
 
         {/* ONGLET 3 : INDICES (ENTONNOIR INVERSÉ DÉTAIL / ZONE) */}
         {activeTab === 'clues' && (
-          <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+          <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 className="text-lg font-bold tabular-nums">Indices ({clues.length})</h2>
@@ -2979,7 +2995,7 @@ export default function AdminPage() {
                 )}
               </div>
               <div className="flex items-center gap-1.5 text-[11px] font-bold tabular-nums">
-                <span className="px-2.5 py-1 rounded-lg bg-slate-950 border border-slate-700 text-slate-200">
+                <span className="px-2.5 py-1 rounded-lg bg-[#111214] border border-white/[0.12] text-slate-200">
                   {clues.filter((c) => c.category !== 'zone').length} Détail
                 </span>
                 <span className="px-2.5 py-1 rounded-lg bg-purple-500/15 border border-purple-500/40 text-purple-200">
@@ -2989,7 +3005,7 @@ export default function AdminPage() {
             </div>
 
             <form onSubmit={handleCreateClue} className="flex flex-col sm:flex-row gap-2">
-              <div className="flex rounded-xl bg-slate-950 border border-slate-800 p-1 shrink-0">
+              <div className="flex rounded-xl bg-[#111214] border border-white/[0.08] p-1 shrink-0">
                 <button
                   type="button"
                   onClick={() => setNewClueCategory('detail')}
@@ -3019,7 +3035,7 @@ export default function AdminPage() {
                 value={newClueContent}
                 onChange={(e) => setNewClueContent(e.target.value)}
                 placeholder={`Texte de l'Indice #${String(clues.length + 1).padStart(2, '0')} (${newClueCategory === 'zone' ? 'Zone' : 'Détail'})…`}
-                className="flex-1 min-h-[46px] px-3.5 rounded-xl bg-slate-950 border border-slate-800 text-sm focus:border-blue-500 outline-none"
+                className="flex-1 min-h-[46px] px-3.5 rounded-xl bg-[#111214] border border-white/[0.08] text-sm focus:border-[#FF3B00] outline-none"
               />
               <button
                 type="submit"
@@ -3045,12 +3061,12 @@ export default function AdminPage() {
                   return (
                     <div
                       key={c.id}
-                      className={`bg-slate-950 border rounded-xl p-3 space-y-2.5 transition ${
+                      className={`bg-[#111214] border rounded-xl p-3 space-y-2.5 transition ${
                         isDirty
                           ? 'border-amber-500/70'
                           : currentCat === 'zone'
                             ? 'border-purple-500/35'
-                            : 'border-slate-800'
+                            : 'border-white/[0.08]'
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -3062,7 +3078,7 @@ export default function AdminPage() {
                           >
                             Indice #{padded}
                           </span>
-                          <div className="inline-flex rounded-lg bg-slate-900 border border-slate-800 p-0.5">
+                          <div className="inline-flex rounded-lg bg-[#181A1F] border border-white/[0.08] p-0.5">
                             <button
                               type="button"
                               onClick={() => {
@@ -3114,7 +3130,7 @@ export default function AdminPage() {
                             disabled={idx === 0}
                             onClick={() => void handleReorderClue(c.id, 'up')}
                             aria-label="Monter l'indice"
-                            className="min-h-[44px] min-w-[44px] bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-30 rounded-lg flex items-center justify-center"
+                            className="min-h-[44px] min-w-[44px] bg-[#181A1F] hover:bg-[#23252C] border border-white/[0.08] disabled:opacity-30 rounded-lg flex items-center justify-center"
                           >
                             <ChevronUpIcon size={15} />
                           </button>
@@ -3123,7 +3139,7 @@ export default function AdminPage() {
                             disabled={idx === clues.length - 1}
                             onClick={() => void handleReorderClue(c.id, 'down')}
                             aria-label="Descendre l'indice"
-                            className="min-h-[44px] min-w-[44px] bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-30 rounded-lg flex items-center justify-center"
+                            className="min-h-[44px] min-w-[44px] bg-[#181A1F] hover:bg-[#23252C] border border-white/[0.08] disabled:opacity-30 rounded-lg flex items-center justify-center"
                           >
                             <ChevronDownIcon size={15} />
                           </button>
@@ -3146,7 +3162,7 @@ export default function AdminPage() {
                             setDirtyClueIds((prev) => ({ ...prev, [c.id]: changed }));
                             setClueEdits((prev) => ({ ...prev, [c.id]: nextVal }));
                           }}
-                          className="flex-1 min-h-[44px] px-3 rounded-lg bg-slate-900 border border-slate-800 text-sm outline-none focus:border-blue-500"
+                          className="flex-1 min-h-[44px] px-3 rounded-lg bg-[#181A1F] border border-white/[0.08] text-sm outline-none focus:border-[#FF3B00]"
                         />
                         <div className="flex items-center gap-2 shrink-0">
                           <button
@@ -3155,7 +3171,7 @@ export default function AdminPage() {
                             className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition ${
                               isDirty
                                 ? 'bg-amber-600 hover:bg-amber-500 text-white'
-                                : 'bg-slate-800 hover:bg-slate-700 text-slate-200'
+                                : 'bg-[#23252C] hover:bg-[#2F323B] text-slate-200'
                             }`}
                           >
                             <SaveIcon size={14} /> Enregistrer
@@ -3182,7 +3198,7 @@ export default function AdminPage() {
         {activeTab === 'teams' && (
           <div className="space-y-5">
             {/* Section 1 : Équipes du jeu */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 className="text-lg font-bold tabular-nums">
@@ -3215,7 +3231,7 @@ export default function AdminPage() {
               </div>
 
               {/* Toggle Double sens (allow_reverse) */}
-              <div className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="bg-[#111214] border border-white/[0.08] rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-bold text-slate-100">
                     Double sens (horaire + anti-horaire)
@@ -3241,7 +3257,7 @@ export default function AdminPage() {
                   className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold border transition disabled:opacity-50 ${
                     gameSettings.allow_reverse !== false
                       ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-600/30'
-                      : 'bg-slate-800 border-slate-700 text-slate-300 hover:bg-slate-700'
+                      : 'bg-[#23252C] border-white/[0.12] text-slate-300 hover:bg-[#2F323B]'
                   }`}
                 >
                   {gameSettings.allow_reverse !== false ? 'Double sens : OUI' : 'Double sens : NON'}
@@ -3262,7 +3278,7 @@ export default function AdminPage() {
               )}
 
               {startDistribution.length > 0 && (
-                <div className="text-xs text-slate-300 bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 tabular-nums">
+                <div className="text-xs text-slate-300 bg-[#111214] border border-white/[0.08] rounded-xl px-3.5 py-2.5 tabular-nums">
                   <span className="font-bold text-slate-200">Répartition départs :</span>{' '}
                   {startDistribution
                     .map(
@@ -3273,7 +3289,7 @@ export default function AdminPage() {
                 </div>
               )}
 
-              <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800 overflow-hidden">
+              <div className="bg-[#111214] border border-white/[0.08] rounded-xl divide-y divide-white/[0.07] overflow-hidden">
                 {gameTeams.length === 0 ? (
                   <p className="p-6 text-sm text-slate-400 text-center">
                     Aucune équipe du jeu inscrite pour le moment.
@@ -3297,14 +3313,14 @@ export default function AdminPage() {
                         className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                       >
                         <div className="flex items-start gap-3 min-w-0">
-                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md border bg-slate-900 text-slate-400 border-slate-700 tabular-nums shrink-0 mt-0.5">
+                          <span className="text-[11px] font-bold px-2 py-0.5 rounded-md border bg-[#181A1F] text-slate-400 border-white/[0.12] tabular-nums shrink-0 mt-0.5">
                             #{idx + 1}
                           </span>
                           <div className="min-w-0">
                             <div className="flex items-center gap-2 flex-wrap">
                               <Link
                                 href={`/admin/teams/${t.id}`}
-                                className="font-bold text-sm text-white hover:text-blue-400 inline-flex items-center gap-1 transition"
+                                className="font-bold text-sm text-white hover:text-[#FF7A52] inline-flex items-center gap-1 transition"
                               >
                                 {arrived && (
                                   <TrophyIcon size={14} className="text-emerald-400 shrink-0" />
@@ -3366,7 +3382,7 @@ export default function AdminPage() {
                                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                                   : isDone
                                     ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
-                                    : 'bg-blue-500/15 border-blue-500/40 text-blue-300'
+                                    : 'bg-[#FF3B00]/15 border-[#FF3B00]/40 text-[#FF7A52]'
                             }`}
                           >
                             {total === 0
@@ -3418,14 +3434,14 @@ export default function AdminPage() {
                             type="button"
                             disabled={togglingTeamTestId === t.id}
                             onClick={() => void handleToggleTeamIsTest(t)}
-                            className="min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition disabled:opacity-50 bg-slate-900 border-slate-700 text-slate-300 hover:bg-indigo-600/20 hover:border-indigo-400/50 hover:text-indigo-200"
+                            className="min-h-[44px] px-3 rounded-xl text-xs font-semibold border transition disabled:opacity-50 bg-[#181A1F] border-white/[0.12] text-slate-300 hover:bg-indigo-600/20 hover:border-indigo-400/50 hover:text-indigo-200"
                           >
                             {togglingTeamTestId === t.id ? '…' : 'Passer en test'}
                           </button>
 
                           <Link
                             href={`/admin/teams/${t.id}`}
-                            className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
+                            className="min-h-[44px] px-3 bg-[#23252C] hover:bg-[#2F323B] text-slate-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
                           >
                             Fiche <ChevronRightIcon size={14} />
                           </Link>
@@ -3438,7 +3454,7 @@ export default function AdminPage() {
             </section>
 
             {/* Section 2 : Équipes de test (hors classement & hors salle d'attente) */}
-            <section className="bg-slate-900 border border-indigo-500/35 rounded-2xl p-4 sm:p-5 space-y-4">
+            <section className="bg-[#181A1F] border border-indigo-500/35 rounded-2xl p-4 sm:p-5 space-y-4">
               <div>
                 <h2 className="text-lg font-bold text-indigo-100 tabular-nums">
                   Équipes de test ({testTeams.length})
@@ -3449,7 +3465,7 @@ export default function AdminPage() {
                 </p>
               </div>
 
-              <div className="bg-slate-950 border border-indigo-500/25 rounded-xl divide-y divide-slate-800 overflow-hidden">
+              <div className="bg-[#111214] border border-indigo-500/25 rounded-xl divide-y divide-white/[0.07] overflow-hidden">
                 {testTeams.length === 0 ? (
                   <p className="p-5 text-sm text-slate-400 text-center">
                     Aucune équipe de test. Utilise « Passer en test » sur une équipe ci-dessus pour
@@ -3521,7 +3537,7 @@ export default function AdminPage() {
                           <span
                             className={`text-xs font-bold px-2.5 py-1 rounded-lg border tabular-nums ${
                               total === 0
-                                ? 'bg-slate-900 border-slate-700 text-slate-400'
+                                ? 'bg-[#181A1F] border-white/[0.12] text-slate-400'
                                 : isDone
                                   ? 'bg-emerald-500/15 border-emerald-500/40 text-emerald-300'
                                   : 'bg-indigo-500/15 border-indigo-400/40 text-indigo-200'
@@ -3567,7 +3583,7 @@ export default function AdminPage() {
 
                           <Link
                             href={`/admin/teams/${t.id}`}
-                            className="min-h-[44px] px-3 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
+                            className="min-h-[44px] px-3 bg-[#23252C] hover:bg-[#2F323B] text-slate-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1"
                           >
                             Fiche <ChevronRightIcon size={14} />
                           </Link>
@@ -3590,7 +3606,7 @@ export default function AdminPage() {
           aria-labelledby="reset-dialog-title"
           className="fixed inset-0 z-[80] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
         >
-          <div className="bg-slate-900 border border-red-500/40 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+          <div className="bg-[#181A1F] border border-red-500/40 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-xl bg-red-500/15 border border-red-500/40 text-red-400 flex items-center justify-center shrink-0">
                 <ShieldAlertIcon size={20} />
@@ -3620,7 +3636,7 @@ export default function AdminPage() {
                 value={resetConfirmText}
                 onChange={(e) => setResetConfirmText(e.target.value)}
                 placeholder="RESET"
-                className="w-full min-h-[46px] px-3.5 rounded-xl bg-slate-950 border border-slate-700 text-white font-mono text-sm focus:border-red-500 outline-none"
+                className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#111214] border border-white/[0.12] text-white font-mono text-sm focus:border-red-500 outline-none"
               />
             </div>
 
@@ -3629,7 +3645,7 @@ export default function AdminPage() {
                 type="button"
                 disabled={resettingGame}
                 onClick={() => setShowResetModal(false)}
-                className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-sm font-bold"
+                className="min-h-[46px] px-4 bg-[#23252C] hover:bg-[#2F323B] text-slate-200 rounded-xl text-sm font-bold"
               >
                 Annuler
               </button>

@@ -287,12 +287,12 @@ export default function QrScannerModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="qr-modal-title"
-      className="fixed inset-0 z-[100] bg-slate-950/85 flex items-center justify-center p-4"
+      className="fixed inset-0 z-[100] bg-black/85 flex items-center justify-center p-4"
     >
-      <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-slate-900">
+      <div className="bg-white border-2 border-[#0E0E0E] rounded-sm max-w-md w-full p-5 space-y-4 shadow-[5px_5px_0px_#FF3B00] text-[#0E0E0E]">
         <div className="flex items-center justify-between gap-2">
-          <h2 id="qr-modal-title" className="text-lg font-extrabold flex items-center gap-2">
-            <QrCodeIcon size={20} className="text-blue-700" />
+          <h2 id="qr-modal-title" className="text-lg font-black flex items-center gap-2">
+            <QrCodeIcon size={20} className="text-[#FF3B00]" />
             Scanner une balise
           </h2>
           <button
@@ -302,22 +302,22 @@ export default function QrScannerModal({
               stopCamera();
               onClose();
             }}
-            className="min-h-[44px] min-w-[44px] -mr-1 bg-slate-100 hover:bg-slate-200 rounded-xl flex items-center justify-center text-slate-600 transition"
+            className="min-h-[44px] min-w-[44px] -mr-1 bg-[#F6F5F2] hover:bg-[#E8E6E0] border border-[#0E0E0E]/15 rounded-sm flex items-center justify-center text-[#0E0E0E] transition"
           >
             <XIcon size={18} />
           </button>
         </div>
 
         {cameraError ? (
-          <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 space-y-3 text-sm font-medium text-amber-900">
+          <div className="bg-[#FFF1EC] border-2 border-[#FF3B00] rounded-sm p-4 space-y-3 text-sm font-semibold text-[#0E0E0E]">
             <div className="flex items-start gap-2.5">
-              <AlertTriangleIcon size={18} className="shrink-0 mt-0.5 text-amber-600" />
+              <AlertTriangleIcon size={18} className="shrink-0 mt-0.5 text-[#FF3B00]" />
               <span>{cameraError}</span>
             </div>
             <button
               type="button"
               onClick={() => setRetryCount((c) => c + 1)}
-              className="w-full min-h-[44px] px-4 bg-white hover:bg-amber-100/70 border border-amber-300 text-amber-900 rounded-xl text-sm font-bold transition flex items-center justify-center gap-2"
+              className="w-full min-h-[44px] px-4 bg-[#0E0E0E] hover:bg-[#FF3B00] text-white rounded-sm text-xs font-black uppercase tracking-wider transition flex items-center justify-center gap-2"
             >
               <RefreshIcon size={15} />
               Réessayer la caméra
@@ -326,7 +326,7 @@ export default function QrScannerModal({
         ) : (
           <div className="space-y-2">
             {/* Cadre stable 4:3 (sans box-shadow 9999px ni backdrop-blur qui font scintiller le GPU iOS) */}
-            <div className="relative w-full aspect-[4/3] max-h-[300px] bg-slate-950 rounded-2xl overflow-hidden border border-slate-200">
+            <div className="relative w-full aspect-[4/3] max-h-[300px] bg-[#0E0E0E] rounded-sm overflow-hidden border-2 border-[#0E0E0E]">
               <video
                 ref={videoRef}
                 playsInline
@@ -336,9 +336,9 @@ export default function QrScannerModal({
               />
 
               {!cameraReady && (
-                <div className="absolute inset-0 bg-slate-950 flex items-center justify-center gap-2 text-xs font-semibold text-slate-200">
-                  <RefreshIcon size={16} className="animate-spin text-blue-400" />
-                  Ouverture de la caméra…
+                <div className="absolute inset-0 bg-[#0E0E0E] flex items-center justify-center gap-2 text-xs font-mono font-bold text-white">
+                  <RefreshIcon size={16} className="animate-spin text-[#FF3B00]" />
+                  OUVERTURE DE LA CAMÉRA…
                 </div>
               )}
 
@@ -348,22 +348,22 @@ export default function QrScannerModal({
                 className="pointer-events-none absolute inset-0 flex items-center justify-center"
               >
                 <div className="relative w-44 h-44 sm:w-48 sm:h-48">
-                  <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-orange-500 rounded-tl-xl" />
-                  <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-orange-500 rounded-tr-xl" />
-                  <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-orange-500 rounded-bl-xl" />
-                  <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-orange-500 rounded-br-xl" />
+                  <span className="absolute top-0 left-0 w-7 h-7 border-t-4 border-l-4 border-[#FF3B00]" />
+                  <span className="absolute top-0 right-0 w-7 h-7 border-t-4 border-r-4 border-[#FF3B00]" />
+                  <span className="absolute bottom-0 left-0 w-7 h-7 border-b-4 border-l-4 border-[#FF3B00]" />
+                  <span className="absolute bottom-0 right-0 w-7 h-7 border-b-4 border-r-4 border-[#FF3B00]" />
                 </div>
               </div>
             </div>
-            <p className="text-xs font-medium text-center text-slate-600">{scanHint}</p>
+            <p className="text-xs font-semibold text-center text-[#6B6A66]">{scanHint}</p>
             <canvas ref={canvasRef} className="hidden" />
           </div>
         )}
 
-        <form onSubmit={handleManualSubmit} className="space-y-2 pt-3 border-t border-slate-200">
+        <form onSubmit={handleManualSubmit} className="space-y-2 pt-3 border-t border-[#0E0E0E]/15">
           <label
             htmlFor="manual-beacon-input"
-            className="block text-xs font-bold uppercase tracking-wider text-slate-600"
+            className="block text-xs font-mono font-bold uppercase tracking-wider text-[#0E0E0E]"
           >
             Ou coller l&apos;URL / UUID de la balise
           </label>
@@ -377,16 +377,16 @@ export default function QrScannerModal({
                 setManualError(null);
               }}
               placeholder="https://.../scan?token=..."
-              className="flex-1 min-h-[44px] px-3 py-2 rounded-xl bg-slate-50 border border-slate-300 text-base sm:text-xs font-mono focus:bg-white focus:border-blue-700 outline-none"
+              className="flex-1 min-h-[44px] px-3 py-2 rounded-sm bg-[#F6F5F2] border-2 border-[#0E0E0E]/25 text-base sm:text-xs font-mono focus:bg-white focus:border-[#FF3B00] outline-none"
             />
             <button
               type="submit"
-              className="min-h-[44px] px-4 bg-blue-700 hover:bg-blue-800 text-white rounded-xl text-sm font-bold transition shrink-0"
+              className="min-h-[44px] px-4 bg-[#0E0E0E] hover:bg-[#FF3B00] text-white rounded-sm text-xs font-black uppercase tracking-wider transition shrink-0"
             >
               Valider
             </button>
           </div>
-          {manualError && <p className="text-xs font-semibold text-red-600">{manualError}</p>}
+          {manualError && <p className="text-xs font-bold text-red-600">{manualError}</p>}
         </form>
       </div>
     </div>

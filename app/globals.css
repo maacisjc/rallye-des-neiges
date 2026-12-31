@@ -1,10 +1,12 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f1f5f9;
-  --foreground: #0f172a;
-  --alpine-blue: #1d4ed8;
-  --safety-orange: #ea580c;
+  --background: #f6f5f2;
+  --foreground: #0e0e0e;
+  --mirus-orange: #ff3b00;
+  --mirus-orange-dark: #d93200;
+  --mirus-black: #0e0e0e;
+  --mirus-snow: #f6f5f2;
 }
 
 @theme inline {
@@ -20,11 +22,60 @@ body {
   font-family: var(--font-geist-sans), Arial, Helvetica, sans-serif;
 }
 
-/* Motif topographique ultra-discret (~4% d'opacité) pour l'univers Alpin joueur */
+/* Fond neige mat avec chevrons Mirus Cor ultra-discrets (~4%) */
 .bg-alpine-topo {
-  background-color: #f1f5f9;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='360' height='360' viewBox='0 0 360 360'%3E%3Cg fill='none' stroke='%230f172a' stroke-width='1.1' stroke-opacity='0.045'%3E%3Cpath d='M-20 80 C 40 20, 120 120, 180 60 C 240 0, 320 90, 380 40'/%3E%3Cpath d='M-20 140 C 50 70, 130 180, 200 110 C 260 50, 330 140, 380 95'/%3E%3Cpath d='M-20 210 C 60 140, 140 250, 210 180 C 270 120, 330 210, 380 165'/%3E%3Cpath d='M-20 280 C 50 220, 130 320, 210 250 C 280 190, 330 280, 380 235'/%3E%3Cpath d='M-20 340 C 60 285, 140 375, 220 315 C 290 265, 340 340, 380 305'/%3E%3Cellipse cx='95' cy='115' rx='46' ry='22' transform='rotate(-12 95 115)'/%3E%3Cellipse cx='275' cy='240' rx='54' ry='26' transform='rotate(14 275 240)'/%3E%3C/g%3E%3C/svg%3E");
+  background-color: #f6f5f2;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='40' viewBox='0 0 64 40'%3E%3Cpath d='M0 24 L16 10 L32 24 L48 10 L64 24' fill='none' stroke='%230E0E0E' stroke-width='0.9' stroke-opacity='0.04'/%3E%3Cpath d='M0 38 L16 24 L32 38 L48 24 L64 38' fill='none' stroke='%23FF3B00' stroke-width='0.7' stroke-opacity='0.045'/%3E%3C/svg%3E");
   background-repeat: repeat;
+}
+
+/* Spatule Mirus Cor : chevrons blancs dégressifs sur vermillon */
+.mirus-topsheet-hero {
+  background-color: #ff3b00;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='130' viewBox='0 0 80 130'%3E%3Cg fill='none' stroke='%23FFFFFF'%3E%3Cpath d='M0 16 L20 3 L40 16 L60 3 L80 16' stroke-width='5.2' stroke-opacity='0.92'/%3E%3Cpath d='M0 34 L20 21 L40 34 L60 21 L80 34' stroke-width='3.8' stroke-opacity='0.68'/%3E%3Cpath d='M0 51 L20 39 L40 51 L60 39 L80 51' stroke-width='2.6' stroke-opacity='0.44'/%3E%3Cpath d='M0 67 L20 56 L40 67 L60 56 L80 67' stroke-width='1.8' stroke-opacity='0.28'/%3E%3Cpath d='M0 83 L20 73 L40 83 L60 73 L80 83' stroke-width='1.1' stroke-opacity='0.18'/%3E%3Cline x1='0' y1='98' x2='80' y2='98' stroke-width='0.8' stroke-opacity='0.18'/%3E%3Cline x1='0' y1='110' x2='80' y2='110' stroke-width='0.8' stroke-opacity='0.13'/%3E%3Cline x1='0' y1='122' x2='80' y2='122' stroke-width='0.8' stroke-opacity='0.1'/%3E%3C/g%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-position: top center;
+}
+
+/* Bandeau chevrons fin pour en-têtes joueur */
+.mirus-chevron-bar {
+  background-color: #ff3b00;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='14' viewBox='0 0 36 14'%3E%3Cpath d='M0 11 L9 3 L18 11 L27 3 L36 11' fill='none' stroke='%23FFFFFF' stroke-width='2.5'/%3E%3C/svg%3E");
+  background-repeat: repeat-x;
+  background-position: center;
+}
+
+/* Carbone + chevrons vermillon discrets (écran Arrivée / Victoire) */
+.mirus-carbon-chevrons {
+  background-color: #0e0e0e;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='44' viewBox='0 0 64 44'%3E%3Cpath d='M0 24 L16 10 L32 24 L48 10 L64 24' fill='none' stroke='%23FF3B00' stroke-width='1.5' stroke-opacity='0.16'/%3E%3Cpath d='M0 40 L16 26 L32 40 L48 26 L64 40' fill='none' stroke='%23FFFFFF' stroke-width='0.8' stroke-opacity='0.06'/%3E%3C/svg%3E");
+}
+
+/* Bandeau haute visibilité noir / vermillon (Broadcast & Hors-ligne) */
+.mirus-hazard {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    #ff3b00,
+    #ff3b00 8px,
+    #0e0e0e 8px,
+    #0e0e0e 16px
+  );
+}
+
+/* Graduations blanches sous le compte à rebours du lobby */
+.mirus-ruler-light {
+  background-image: repeating-linear-gradient(
+    to right,
+    rgba(255, 255, 255, 0.34) 0px,
+    rgba(255, 255, 255, 0.34) 1px,
+    transparent 1px,
+    transparent 8px
+  );
+}
+
+/* Découpe queue d'hirondelle (Swallowtail) */
+.swallowtail-bottom {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 56% 100%, 50% 72%, 44% 100%, 0 100%);
 }
 
 @keyframes ticketReveal {

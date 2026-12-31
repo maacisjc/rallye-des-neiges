@@ -405,8 +405,8 @@ export default function AdminTeamDetailClient({
 
   if (loading) {
     return (
-      <div className="min-h-dvh bg-slate-950 text-slate-300 flex items-center justify-center gap-2.5 text-sm font-semibold">
-        <RefreshIcon size={18} className="animate-spin text-blue-400" />
+      <div className="min-h-dvh bg-[#111214] text-slate-300 flex items-center justify-center gap-2.5 text-sm font-semibold">
+        <RefreshIcon size={18} className="animate-spin text-[#FF7A52]" />
         Chargement de la fiche équipe…
       </div>
     );
@@ -428,8 +428,8 @@ export default function AdminTeamDetailClient({
     : detail?.team.is_completed
       ? 'bg-orange-500/15 border-orange-500/40 text-orange-300'
       : detail && detail.team.current_step > 0
-        ? 'bg-blue-500/15 border-blue-500/40 text-blue-300'
-        : 'bg-slate-900 border-slate-700 text-slate-300';
+        ? 'bg-[#FF3B00]/15 border-[#FF3B00]/40 text-[#FF7A52]'
+        : 'bg-[#181A1F] border-white/[0.12] text-slate-300';
 
   const gameStatusBadge =
     gameStatus === 'waiting'
@@ -440,7 +440,7 @@ export default function AdminTeamDetailClient({
       : gameStatus === 'finished'
         ? {
             label: 'Partie : Terminée',
-            className: 'bg-slate-800 border-slate-600 text-slate-200',
+            className: 'bg-[#23252C] border-slate-600 text-slate-200',
           }
         : gameStatus === 'running'
           ? {
@@ -452,21 +452,22 @@ export default function AdminTeamDetailClient({
   const gpsAlertScans = detail ? detail.scans.filter((s) => s.gps_alert) : [];
 
   return (
-    <div className="min-h-dvh bg-slate-950 text-white pb-[max(4rem,env(safe-area-inset-bottom))]">
-      <header className="sticky top-0 z-40 w-full bg-slate-950/95 backdrop-blur border-b border-slate-800 px-4 pb-3 pt-[max(0.875rem,env(safe-area-inset-top))]">
-        <div className="max-w-3xl mx-auto flex items-center justify-between gap-2">
+    <div className="min-h-dvh bg-[#111214] text-[#F3F4F6] pb-[max(4rem,env(safe-area-inset-bottom))]">
+      <header className="sticky top-0 z-40 w-full bg-[#16181C] border-b border-white/[0.08] pt-[env(safe-area-inset-top)]">
+        <div className="h-[3px] bg-[#FF3B00]" aria-hidden="true" />
+        <div className="max-w-3xl mx-auto px-4 py-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/admin"
-              className="min-h-[44px] px-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 rounded-xl text-xs font-bold shrink-0 inline-flex items-center gap-1.5"
+              className="min-h-[40px] px-3 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 rounded-md text-xs font-bold shrink-0 inline-flex items-center gap-1.5 text-neutral-200 transition"
             >
               <ArrowLeftIcon size={15} /> Admin
             </Link>
             <div className="min-w-0">
-              <h1 className="font-extrabold text-base sm:text-lg truncate">
+              <h1 className="font-extrabold text-base sm:text-lg text-white truncate">
                 {detail ? detail.team.name : 'Fiche équipe'}
               </h1>
-              <p className="text-[11px] text-slate-400">Rallye des Neiges — Détail équipe</p>
+              <p className="text-[11px] text-neutral-400">Admin — Détail équipe</p>
             </div>
           </div>
 
@@ -475,7 +476,7 @@ export default function AdminTeamDetailClient({
             disabled={refreshing}
             onClick={() => void loadDetail()}
             aria-label="Rafraîchir la fiche"
-            className="min-h-[44px] min-w-[44px] px-3 bg-slate-900 hover:bg-slate-800 border border-slate-800 disabled:opacity-60 rounded-xl flex items-center justify-center shrink-0"
+            className="min-h-[40px] min-w-[40px] px-3 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 disabled:opacity-60 rounded-md flex items-center justify-center shrink-0 text-neutral-200 transition"
           >
             <RefreshIcon size={16} className={refreshing ? 'animate-spin' : ''} />
           </button>
@@ -491,7 +492,7 @@ export default function AdminTeamDetailClient({
             </div>
             <Link
               href="/admin"
-              className="min-h-[44px] px-3.5 bg-slate-800 hover:bg-slate-700 rounded-xl text-xs text-white font-bold shrink-0 inline-flex items-center"
+              className="min-h-[44px] px-3.5 bg-[#23252C] hover:bg-[#2F323B] rounded-xl text-xs text-white font-bold shrink-0 inline-flex items-center"
             >
               Retour
             </Link>
@@ -529,7 +530,7 @@ export default function AdminTeamDetailClient({
         {detail && (
           <>
             {/* STATUT ÉQUIPE & CHRONO DEPUIS TOP DÉPART */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-4">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <span
@@ -558,7 +559,7 @@ export default function AdminTeamDetailClient({
                   className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border transition disabled:opacity-50 ${
                     detail.team.is_test
                       ? 'bg-indigo-600/25 border-indigo-400/50 text-indigo-200 hover:bg-indigo-600/35'
-                      : 'bg-slate-950 border-slate-700 text-slate-300 hover:bg-slate-800'
+                      : 'bg-[#111214] border-white/[0.12] text-slate-300 hover:bg-[#23252C]'
                   }`}
                 >
                   {togglingTest
@@ -570,7 +571,7 @@ export default function AdminTeamDetailClient({
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl p-3">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
                     Progression
                   </p>
@@ -578,7 +579,7 @@ export default function AdminTeamDetailClient({
                     {detail.team.current_step} / {detail.team.total_steps}
                   </p>
                 </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl p-3">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
                     Balise cible
                   </p>
@@ -590,7 +591,7 @@ export default function AdminTeamDetailClient({
                         : detail.team.active_beacon_name || '—'}
                   </p>
                 </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl p-3">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
                     Temps brut (top départ)
                   </p>
@@ -603,7 +604,7 @@ export default function AdminTeamDetailClient({
                     </p>
                   )}
                 </div>
-                <div className="bg-slate-950 border border-slate-800 rounded-xl p-3">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl p-3">
                   <p className="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">
                     Temps net
                   </p>
@@ -614,9 +615,9 @@ export default function AdminTeamDetailClient({
               </div>
 
               {detail.stats.last_position && (
-                <div className="bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-300">
                   <span className="inline-flex items-center gap-1.5 font-semibold">
-                    <MapPinIcon size={14} className="text-blue-400" />
+                    <MapPinIcon size={14} className="text-[#FF7A52]" />
                     Dernière position connue ({detail.stats.last_position.beacon_name}) :
                   </span>
                   <span className="font-mono text-slate-400 tabular-nums">
@@ -631,7 +632,7 @@ export default function AdminTeamDetailClient({
               )}
 
               {detail.team.total_steps > 0 && (
-                <div className="w-full h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                <div className="w-full h-2 bg-[#111214] rounded-full overflow-hidden border border-white/[0.08]">
                   <div
                     className={`h-full transition-all ${
                       isArrivalValidated
@@ -685,7 +686,7 @@ export default function AdminTeamDetailClient({
                     (!isArrivalValidated && detail.team.current_step === 0)
                   }
                   onClick={() => void handleRevertLastStep()}
-                  className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
+                  className="min-h-[46px] px-4 bg-[#23252C] hover:bg-[#2F323B] disabled:opacity-50 text-slate-100 rounded-xl text-xs sm:text-sm font-bold transition inline-flex items-center gap-2"
                 >
                   <RotateCcwIcon size={16} />
                   {reverting
@@ -717,7 +718,7 @@ export default function AdminTeamDetailClient({
                   {gpsAlertScans.map((sc) => (
                     <div
                       key={sc.id}
-                      className="bg-slate-950/90 border border-amber-500/30 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                      className="bg-[#111214]/90 border border-amber-500/30 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
                     >
                       <div className="space-y-0.5">
                         <p className="font-bold text-white">
@@ -744,7 +745,7 @@ export default function AdminTeamDetailClient({
                               type="button"
                               disabled={updatingScanId === sc.id}
                               onClick={() => void handleConfirmGpsAlert(sc.id, false)}
-                              className="min-h-[40px] px-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-200 rounded-lg font-bold"
+                              className="min-h-[40px] px-3 bg-[#23252C] hover:bg-[#2F323B] disabled:opacity-50 text-slate-200 rounded-lg font-bold"
                             >
                               Annuler
                             </button>
@@ -769,7 +770,7 @@ export default function AdminTeamDetailClient({
             )}
 
             {/* ORDRE COMPLET DU PARCOURS */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
               <h2 className="text-base font-bold tabular-nums">
                 Ordre du parcours ({detail.route.length})
               </h2>
@@ -778,7 +779,7 @@ export default function AdminTeamDetailClient({
                   Aucun parcours attribué à cette équipe pour le moment.
                 </p>
               ) : (
-                <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl divide-y divide-white/[0.07]">
                   {detail.route.map((item) => (
                     <div
                       key={`${item.step_number}-${item.beacon_id}`}
@@ -807,7 +808,7 @@ export default function AdminTeamDetailClient({
                             ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'
                             : item.status === 'current'
                               ? 'bg-orange-500/20 text-orange-300 border-orange-500/50'
-                              : 'bg-slate-900 text-slate-400 border-slate-700'
+                              : 'bg-[#181A1F] text-slate-400 border-white/[0.12]'
                         }`}
                       >
                         {item.status === 'validated'
@@ -823,7 +824,7 @@ export default function AdminTeamDetailClient({
             </section>
 
             {/* HISTORIQUE CHRONOLOGIQUE DES SCANS */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
               <h2 className="text-base font-bold tabular-nums">
                 Historique des scans ({detail.scans.length})
               </h2>
@@ -832,7 +833,7 @@ export default function AdminTeamDetailClient({
                   Aucun scan enregistré pour cette équipe.
                 </p>
               ) : (
-                <div className="bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl divide-y divide-white/[0.07]">
                   {detail.scans.map((sc) => (
                     <div
                       key={sc.id}
@@ -869,7 +870,7 @@ export default function AdminTeamDetailClient({
                               ? 'bg-emerald-500/20 text-emerald-200 border-emerald-400/50'
                               : sc.validated_by_admin
                                 ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
-                                : 'bg-blue-500/15 text-blue-300 border-blue-500/40'
+                                : 'bg-[#FF3B00]/15 text-[#FF7A52] border-[#FF3B00]/40'
                           }`}
                         >
                           {sc.is_arrival_scan
@@ -886,7 +887,7 @@ export default function AdminTeamDetailClient({
             </section>
 
             {/* INDICES DÉBLOQUÉS */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
               <h2 className="text-base font-bold tabular-nums">
                 Indices débloqués ({detail.unlockedClues.length})
               </h2>
@@ -899,7 +900,7 @@ export default function AdminTeamDetailClient({
                   {detail.unlockedClues.map((clue) => (
                     <div
                       key={clue.step_number}
-                      className="bg-slate-950 border border-slate-800 rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2"
+                      className="bg-[#111214] border border-white/[0.08] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2"
                     >
                       <div className="flex items-center gap-2 shrink-0">
                         <span className="text-xs font-extrabold text-orange-400 tabular-nums">
@@ -909,7 +910,7 @@ export default function AdminTeamDetailClient({
                           className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
                             clue.category === 'zone'
                               ? 'bg-purple-500/15 text-purple-300 border-purple-500/40'
-                              : 'bg-slate-800 text-slate-300 border-slate-700'
+                              : 'bg-[#23252C] text-slate-300 border-white/[0.12]'
                           }`}
                         >
                           {clue.category === 'zone' ? 'Zone' : 'Détail'}
@@ -923,7 +924,7 @@ export default function AdminTeamDetailClient({
             </section>
 
             {/* ACCÈS ÉQUIPE */}
-            <section className="bg-slate-900 border border-slate-800 rounded-2xl p-4 sm:p-5 space-y-3">
+            <section className="bg-[#181A1F] border border-white/[0.08] rounded-2xl p-4 sm:p-5 space-y-3">
               <div>
                 <h2 className="text-base font-bold">Accès équipe</h2>
                 <p className="text-xs text-slate-400 mt-1">
@@ -946,7 +947,7 @@ export default function AdminTeamDetailClient({
                   onChange={(event) => setNewPassword(event.target.value)}
                   aria-label="Nouveau mot de passe de l'équipe"
                   placeholder="Nouveau mot de passe"
-                  className="min-h-[44px] flex-1 min-w-0 px-3.5 bg-slate-950 border border-slate-700 rounded-xl text-sm text-white placeholder:text-slate-500"
+                  className="min-h-[44px] flex-1 min-w-0 px-3.5 bg-[#111214] border border-white/[0.12] rounded-xl text-sm text-white placeholder:text-slate-500"
                 />
                 <button
                   type="button"
@@ -954,14 +955,14 @@ export default function AdminTeamDetailClient({
                   onClick={() =>
                     setNewPassword(`ski-${Math.floor(1000 + Math.random() * 9000)}`)
                   }
-                  className="min-h-[44px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 rounded-xl text-xs font-bold"
+                  className="min-h-[44px] px-4 bg-[#23252C] hover:bg-[#2F323B] disabled:opacity-50 rounded-xl text-xs font-bold"
                 >
                   Générer
                 </button>
                 <button
                   type="submit"
                   disabled={updatingPassword || newPassword.length < 4}
-                  className="min-h-[44px] px-4 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 rounded-xl text-xs font-bold"
+                  className="min-h-[44px] px-4 bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-50 rounded-xl text-xs font-bold"
                 >
                   {updatingPassword ? 'Mise à jour…' : 'Mettre à jour le mot de passe'}
                 </button>
@@ -986,7 +987,7 @@ export default function AdminTeamDetailClient({
                   type="button"
                   disabled={resetting}
                   onClick={() => setShowResetModal(true)}
-                  className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition inline-flex items-center gap-2"
+                  className="min-h-[46px] px-4 bg-[#23252C] hover:bg-[#2F323B] disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition inline-flex items-center gap-2"
                 >
                   <RotateCcwIcon size={15} />
                   Réinitialiser la progression
@@ -1012,7 +1013,7 @@ export default function AdminTeamDetailClient({
             aria-modal="true"
             className="fixed inset-0 z-[60] print:hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           >
-            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="bg-[#181A1F] border border-white/[0.12] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
               <div className="flex items-center gap-2 text-red-400">
                 <AlertTriangleIcon size={20} className="shrink-0" />
                 <h3 className="font-bold text-lg text-white">Confirmer la réinitialisation</h3>
@@ -1026,7 +1027,7 @@ export default function AdminTeamDetailClient({
                   type="button"
                   disabled={resetting}
                   onClick={() => setShowResetModal(false)}
-                  className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition flex-1 items-center justify-center gap-2 inline-flex"
+                  className="min-h-[46px] px-4 bg-[#23252C] hover:bg-[#2F323B] disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition flex-1 items-center justify-center gap-2 inline-flex"
                 >
                   Annuler
                 </button>
@@ -1051,7 +1052,7 @@ export default function AdminTeamDetailClient({
             aria-modal="true"
             className="fixed inset-0 z-[60] print:hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
           >
-            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
+            <div className="bg-[#181A1F] border border-white/[0.12] rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl">
               <div className="flex items-center gap-2 text-red-400">
                 <AlertTriangleIcon size={20} className="shrink-0" />
                 <h3 className="font-bold text-lg text-white">Confirmer la suppression</h3>
@@ -1066,7 +1067,7 @@ export default function AdminTeamDetailClient({
                   type="button"
                   disabled={deleting}
                   onClick={() => setShowDeleteModal(false)}
-                  className="min-h-[46px] px-4 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition flex-1 items-center justify-center gap-2 inline-flex"
+                  className="min-h-[46px] px-4 bg-[#23252C] hover:bg-[#2F323B] disabled:opacity-50 text-slate-100 rounded-xl text-xs font-bold transition flex-1 items-center justify-center gap-2 inline-flex"
                 >
                   Annuler
                 </button>

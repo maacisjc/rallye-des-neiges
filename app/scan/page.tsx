@@ -50,16 +50,16 @@ const DEFINITIVE_SCAN_ERROR_STATUSES = new Set([400, 403, 404, 409, 423]);
 const ACTIVE_TEAM_STORAGE_KEY = 'rallye_active_team_id';
 
 const CONFETTI_PIECES = [
-  { left: '8%', color: '#ea580c', delay: '0s' },
-  { left: '16%', color: '#1d4ed8', delay: '0.12s' },
-  { left: '24%', color: '#059669', delay: '0.05s' },
-  { left: '34%', color: '#d97706', delay: '0.18s' },
-  { left: '44%', color: '#1d4ed8', delay: '0.08s' },
-  { left: '54%', color: '#ea580c', delay: '0.15s' },
-  { left: '64%', color: '#059669', delay: '0.03s' },
-  { left: '74%', color: '#d97706', delay: '0.2s' },
-  { left: '82%', color: '#1d4ed8', delay: '0.1s' },
-  { left: '90%', color: '#ea580c', delay: '0.16s' },
+  { left: '8%', color: '#FF3B00', delay: '0s' },
+  { left: '16%', color: '#0E0E0E', delay: '0.12s' },
+  { left: '24%', color: '#FFFFFF', delay: '0.05s' },
+  { left: '34%', color: '#FF3B00', delay: '0.18s' },
+  { left: '44%', color: '#10B981', delay: '0.08s' },
+  { left: '54%', color: '#FF3B00', delay: '0.15s' },
+  { left: '64%', color: '#0E0E0E', delay: '0.03s' },
+  { left: '74%', color: '#FFFFFF', delay: '0.2s' },
+  { left: '82%', color: '#FF3B00', delay: '0.1s' },
+  { left: '90%', color: '#10B981', delay: '0.16s' },
 ];
 
 function createClientId(): string {
@@ -373,16 +373,24 @@ function ScanProcessor() {
     router.push(`/?redirect=${encodeURIComponent(returnUrl)}`);
   };
 
+  const isArrivalSuccess = status === 'success' && Boolean(result?.isArrival);
+
   return (
-    <div className="min-h-dvh bg-alpine-topo text-slate-900 flex flex-col items-center justify-center px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-      <div className="relative overflow-hidden max-w-md w-full bg-white border border-slate-200 rounded-2xl p-6 shadow-sm space-y-5 text-center">
+    <div className="min-h-dvh bg-alpine-topo text-[#0E0E0E] flex flex-col items-center justify-center px-4 pt-[max(1.5rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <div
+        className={`relative overflow-hidden max-w-md w-full border-2 border-[#0E0E0E] rounded-sm text-center ${
+          isArrivalSuccess
+            ? 'bg-[#0E0E0E] text-white shadow-[5px_5px_0px_#FF3B00]'
+            : 'bg-white text-[#0E0E0E] shadow-[5px_5px_0px_#0E0E0E]'
+        }`}
+      >
         {/* Confettis légers en cas de succès */}
         {status === 'success' && (
-          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-36">
+          <div aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 h-36 z-10">
             {CONFETTI_PIECES.map((c, idx) => (
               <span
                 key={idx}
-                className="animate-confetti absolute top-2 w-2 h-3 rounded-sm"
+                className="animate-confetti absolute top-2 w-2 h-3 rounded-[1px]"
                 style={{
                   left: c.left,
                   backgroundColor: c.color,
@@ -393,188 +401,220 @@ function ScanProcessor() {
           </div>
         )}
 
-        {/* Pastille icône d'état */}
-        <div className="flex justify-center pt-1">
-          {status === 'validating' && (
-            <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center">
-              <RefreshIcon size={28} className="animate-spin" />
+        {/* En-tête thématique selon l'état */}
+        {status === 'success' && isArrivalSuccess ? (
+          <div className="mirus-carbon-chevrons px-6 py-7 space-y-2.5 border-b border-white/15">
+            <div className="animate-scan-pop w-16 h-16 mx-auto rounded-sm bg-[#FF3B00] text-white flex items-center justify-center swallowtail-bottom pb-2">
+              <TrophyIcon size={32} />
             </div>
-          )}
-          {status === 'auth_required' && (
-            <div className="w-16 h-16 rounded-2xl bg-blue-50 border border-blue-200 text-blue-700 flex items-center justify-center">
-              <LockIcon size={28} />
+            <p className="text-xs font-mono font-bold uppercase tracking-[0.2em] text-[#FF3B00]">
+              ARRIVÉE VALIDÉE
+            </p>
+            <h1 className="text-2xl font-black tracking-tight text-white">Fût trouvé !</h1>
+            <p className="text-xs text-white/75 font-medium leading-relaxed">{message}</p>
+          </div>
+        ) : status === 'success' ? (
+          <div className="mirus-topsheet-hero text-white px-6 py-7 space-y-2">
+            <div className="animate-scan-pop w-14 h-14 mx-auto rounded-sm bg-[#0E0E0E] text-emerald-400 border-2 border-white flex items-center justify-center">
+              <CheckIcon size={30} strokeWidth={3} />
             </div>
-          )}
-          {status === 'success' && (
-            <div className="animate-scan-pop w-16 h-16 rounded-full bg-emerald-600 text-white shadow-sm flex items-center justify-center">
-              {result?.isArrival ? (
-                <TrophyIcon size={32} />
-              ) : (
-                <CheckIcon size={32} strokeWidth={3} />
-              )}
-            </div>
-          )}
-          {status === 'already_validated' && (
-            <div className="w-16 h-16 rounded-full bg-blue-50 border border-blue-200 text-blue-700 shadow-sm flex items-center justify-center">
-              <CheckIcon size={32} strokeWidth={2.5} />
-            </div>
-          )}
-          {status === 'offline' && (
-            <div className="w-16 h-16 rounded-2xl bg-amber-50 border border-amber-200 text-amber-600 flex items-center justify-center">
-              <WifiOffIcon size={28} />
-            </div>
-          )}
-          {status === 'error' && (
+            {result && (
+              <p className="text-xs font-mono font-bold uppercase tracking-[0.18em] tabular-nums">
+                BALISE {String(result.stepNumber).padStart(2, '0')} /{' '}
+                {String(result.totalSteps).padStart(2, '0')} VALIDÉE
+              </p>
+            )}
+            <h1 className="text-xl font-black tracking-tight">
+              {result?.beaconName || 'Balise validée'}
+            </h1>
+          </div>
+        ) : (
+          <>
             <div
-              className={`w-16 h-16 rounded-2xl border flex items-center justify-center ${
-                errorKind === 'waiting'
-                  ? 'bg-amber-50 border-amber-200 text-amber-600'
-                  : errorKind === 'finished'
-                    ? 'bg-slate-100 border-slate-300 text-slate-700'
-                    : 'bg-red-50 border-red-200 text-red-600'
-              }`}
-            >
-              {errorKind === 'waiting' ? (
-                <ClockIcon size={28} />
-              ) : errorKind === 'finished' ? (
-                <FlagIcon size={28} />
-              ) : (
-                <AlertTriangleIcon size={28} />
-              )}
-            </div>
-          )}
-        </div>
+              className={status === 'offline' ? 'h-3 mirus-hazard' : 'h-2.5 mirus-chevron-bar'}
+              aria-hidden="true"
+            />
+            <div className="px-6 pt-6 pb-2 space-y-3">
+              <div className="flex justify-center">
+                {status === 'validating' && (
+                  <div className="w-14 h-14 rounded-sm bg-[#0E0E0E] text-[#FF3B00] flex items-center justify-center">
+                    <RefreshIcon size={26} className="animate-spin" />
+                  </div>
+                )}
+                {status === 'auth_required' && (
+                  <div className="w-14 h-14 rounded-sm bg-[#0E0E0E] text-white flex items-center justify-center">
+                    <LockIcon size={26} />
+                  </div>
+                )}
+                {status === 'already_validated' && (
+                  <div className="w-14 h-14 rounded-sm bg-[#0E0E0E] text-emerald-400 flex items-center justify-center">
+                    <CheckIcon size={28} strokeWidth={2.5} />
+                  </div>
+                )}
+                {status === 'offline' && (
+                  <div className="w-14 h-14 rounded-sm bg-[#0E0E0E] text-[#FF3B00] flex items-center justify-center">
+                    <WifiOffIcon size={26} />
+                  </div>
+                )}
+                {status === 'error' && (
+                  <div
+                    className={`w-14 h-14 rounded-sm flex items-center justify-center ${
+                      errorKind === 'waiting'
+                        ? 'bg-[#0E0E0E] text-[#FF3B00]'
+                        : errorKind === 'finished'
+                          ? 'bg-[#0E0E0E] text-white'
+                          : 'bg-red-600 text-white'
+                    }`}
+                  >
+                    {errorKind === 'waiting' ? (
+                      <ClockIcon size={26} />
+                    ) : errorKind === 'finished' ? (
+                      <FlagIcon size={26} />
+                    ) : (
+                      <AlertTriangleIcon size={26} />
+                    )}
+                  </div>
+                )}
+              </div>
 
-        <div className="space-y-1.5">
-          <h1 className="text-xl font-extrabold text-slate-900">
-            {status === 'validating' && 'Validation en cours'}
-            {status === 'auth_required' && 'Connexion requise'}
-            {status === 'success' &&
-              (result?.isArrival ? 'Arrivée validée !' : 'Balise validée')}
-            {status === 'already_validated' && 'Balise déjà validée'}
-            {status === 'offline' && 'Scan enregistré hors-ligne'}
-            {status === 'error' &&
-              (errorKind === 'waiting'
-                ? 'Rallye en attente'
-                : errorKind === 'finished'
-                  ? 'Rallye terminé'
-                  : 'Scan refusé')}
-          </h1>
+              <div className="space-y-1.5">
+                {status === 'offline' && (
+                  <p className="text-[11px] font-mono font-bold uppercase tracking-widest text-[#FF3B00]">
+                    ZONE BLANCHE • FILE LOCALE
+                  </p>
+                )}
+                <h1 className="text-xl font-black text-[#0E0E0E] tracking-tight">
+                  {status === 'validating' && 'Validation en cours'}
+                  {status === 'auth_required' && 'Connexion requise'}
+                  {status === 'already_validated' && 'Balise déjà validée'}
+                  {status === 'offline' && 'Scan enregistré hors-ligne'}
+                  {status === 'error' &&
+                    (errorKind === 'waiting'
+                      ? 'Rallye en attente'
+                      : errorKind === 'finished'
+                        ? 'Rallye terminé'
+                        : 'Scan refusé')}
+                </h1>
 
-          <p className="text-slate-600 text-sm font-medium tabular-nums leading-relaxed">
-            {message}
-          </p>
-        </div>
-
-        {status === 'success' && result && (
-          <div className="space-y-3 text-left">
-            {result.isArrival ? (
-              <div className="animate-ticket-reveal bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1.5">
-                <p className="text-xs uppercase tracking-wider text-emerald-800 font-extrabold flex items-center gap-1.5">
-                  <TrophyIcon size={15} />
-                  Chasse au Fût terminée
-                </p>
-                <p className="text-sm text-emerald-950 font-medium leading-relaxed tabular-nums">
-                  Arrivée enregistrée
-                  {result.finishedAt ? ` à ${formatTimeShortFR(result.finishedAt)}` : ''} avec{' '}
-                  {result.stepNumber} / {result.totalSteps} balises validées.
+                <p className="text-[#6B6A66] text-sm font-medium tabular-nums leading-relaxed">
+                  {message}
                 </p>
               </div>
-            ) : (
-              <>
-                {result.clue ? (
-                  <div className="animate-ticket-reveal bg-slate-50 border border-slate-200 border-l-4 border-l-orange-600 rounded-2xl p-4 space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs uppercase tracking-wider text-orange-600 font-extrabold flex items-center gap-1.5 tabular-nums">
-                        <TicketIcon size={14} />
-                        INDICE #{String(result.stepNumber).padStart(2, '0')} débloqué
-                      </p>
-                      {result.clueCategory && (
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2 py-0.5 rounded-full border ${
-                            result.clueCategory === 'zone'
-                              ? 'bg-purple-50 text-purple-700 border-purple-200'
-                              : 'bg-slate-100 text-slate-700 border-slate-200'
-                          }`}
-                        >
-                          {result.clueCategory === 'zone' ? 'Zone' : 'Détail'}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-sm sm:text-base text-slate-900 font-medium leading-relaxed">
-                      {result.clue}
-                    </p>
-                  </div>
-                ) : (
-                  <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-sm text-slate-600 tabular-nums">
-                    Aucun texte d&apos;indice configuré pour l&apos;étape {result.stepNumber}.
-                  </div>
-                )}
-
-                {result.isCompleted ? (
-                  <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4 space-y-1">
-                    <p className="text-xs uppercase tracking-wider text-emerald-800 font-extrabold flex items-center gap-1.5">
-                      <FlagIcon size={14} />
-                      Toutes les balises de parcours validées
-                    </p>
-                    <p className="text-sm font-medium text-emerald-900 tabular-nums">
-                      Utilisez tous vos indices pour localiser le Fût et scanner la balise
-                      Arrivée afin d&apos;arrêter votre chrono !
-                    </p>
-                  </div>
-                ) : (
-                  result.nextBeacon && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-4 space-y-1.5">
-                      <p className="text-xs uppercase tracking-wider text-blue-800 font-extrabold flex items-center gap-1.5 tabular-nums">
-                        <CompassIcon size={14} />
-                        Prochaine balise ({result.stepNumber + 1} sur {result.totalSteps})
-                      </p>
-                      <p className="text-base font-extrabold text-slate-900">
-                        {result.nextBeacon.name}
-                      </p>
-                      <p className="text-xs font-medium text-blue-800/80">
-                        Sa position précise est déjà prête sur ta carte.
-                      </p>
-                    </div>
-                  )
-                )}
-              </>
-            )}
-          </div>
+            </div>
+          </>
         )}
 
-        <div className="space-y-2.5 pt-1">
-          {status === 'offline' && (
-            <button
-              type="button"
-              onClick={() => void submitScan()}
-              className="w-full min-h-[48px] px-4 bg-orange-600 hover:bg-orange-700 text-white rounded-xl font-bold text-sm transition flex items-center justify-center gap-2"
-            >
-              <RefreshIcon size={16} />
-              Réessayer maintenant
-            </button>
+        <div className="p-5 space-y-4">
+          {status === 'success' && result && (
+            <div className="space-y-3 text-left">
+              {result.isArrival ? (
+                <div className="grid grid-cols-2 gap-2.5 font-mono">
+                  <div className="bg-[#171717] border border-white/15 p-3 rounded-sm">
+                    <p className="text-[10px] uppercase text-white/60">ARRIVÉE</p>
+                    <p className="text-base font-black text-[#FF3B00] mt-0.5 tabular-nums">
+                      {result.finishedAt ? formatTimeShortFR(result.finishedAt) : 'Validée'}
+                    </p>
+                  </div>
+                  <div className="bg-[#171717] border border-white/15 p-3 rounded-sm">
+                    <p className="text-[10px] uppercase text-white/60">BALISES</p>
+                    <p className="text-base font-black text-white mt-0.5 tabular-nums">
+                      {String(result.stepNumber).padStart(2, '0')} /{' '}
+                      {String(result.totalSteps).padStart(2, '0')}
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {result.clue ? (
+                    <div className="animate-ticket-reveal bg-[#FFF1EC] border-2 border-[#FF3B00] rounded-sm p-4 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 font-mono">
+                        <p className="text-xs uppercase tracking-wider text-[#FF3B00] font-black flex items-center gap-1.5 tabular-nums">
+                          <TicketIcon size={14} />
+                          INDICE #{String(result.stepNumber).padStart(2, '0')} DÉBLOQUÉ
+                        </p>
+                        {result.clueCategory && (
+                          <span className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded-[2px] bg-[#0E0E0E] text-white">
+                            {result.clueCategory === 'zone' ? 'ZONE' : 'DÉTAIL'}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-sm sm:text-base text-[#0E0E0E] font-bold leading-snug">
+                        {result.clue}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="bg-[#F6F5F2] border border-[#0E0E0E]/20 rounded-sm p-3.5 text-sm text-[#6B6A66] tabular-nums">
+                      Aucun texte d&apos;indice configuré pour l&apos;étape {result.stepNumber}.
+                    </div>
+                  )}
+
+                  {result.isCompleted ? (
+                    <div className="bg-[#0E0E0E] text-white rounded-sm p-4 space-y-1">
+                      <p className="text-xs font-mono uppercase tracking-wider text-[#FF3B00] font-black flex items-center gap-1.5">
+                        <FlagIcon size={14} />
+                        PARCOURS COMPLET
+                      </p>
+                      <p className="text-sm font-medium text-white/90">
+                        Utilisez vos indices pour localiser le Fût et scanner la balise Arrivée
+                        afin d&apos;arrêter votre chrono !
+                      </p>
+                    </div>
+                  ) : (
+                    result.nextBeacon && (
+                      <div className="bg-[#F6F5F2] border border-[#0E0E0E]/20 rounded-sm p-3.5 space-y-1">
+                        <p className="text-[11px] font-mono uppercase tracking-wider text-[#6B6A66] font-bold flex items-center gap-1.5 tabular-nums">
+                          <CompassIcon size={13} className="text-[#FF3B00]" />
+                          PROCHAINE BALISE // {String(result.stepNumber + 1).padStart(2, '0')} SUR{' '}
+                          {String(result.totalSteps).padStart(2, '0')}
+                        </p>
+                        <p className="text-base font-black text-[#0E0E0E]">
+                          {result.nextBeacon.name}
+                        </p>
+                      </div>
+                    )
+                  )}
+                </>
+              )}
+            </div>
           )}
 
-          {status === 'auth_required' ? (
-            <button
-              type="button"
-              onClick={handleGoToLogin}
-              className="w-full min-h-[52px] px-4 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-base shadow-sm transition active:scale-[0.99]"
-            >
-              Se connecter / Créer une équipe
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => window.location.replace('/')}
-              className="w-full min-h-[52px] px-4 bg-blue-700 hover:bg-blue-800 text-white rounded-xl font-bold text-base shadow-sm transition active:scale-[0.99] flex items-center justify-center gap-2"
-            >
-              <MapPinIcon size={18} />
-              {status === 'success' && result && !result.isArrival && result.nextBeacon
-                ? 'Voir sur la carte'
-                : 'Retour au jeu'}
-            </button>
-          )}
+          <div className="space-y-2.5">
+            {status === 'offline' && (
+              <button
+                type="button"
+                onClick={() => void submitScan()}
+                className="w-full min-h-[48px] px-4 bg-[#FF3B00] hover:bg-[#D93200] text-white rounded-sm font-black text-xs uppercase tracking-wider transition flex items-center justify-center gap-2"
+              >
+                <RefreshIcon size={16} />
+                Réessayer maintenant
+              </button>
+            )}
+
+            {status === 'auth_required' ? (
+              <button
+                type="button"
+                onClick={handleGoToLogin}
+                className="w-full min-h-[52px] px-4 bg-[#FF3B00] hover:bg-[#D93200] text-white rounded-sm font-black text-sm uppercase tracking-wider transition active:scale-[0.99]"
+              >
+                Se connecter / Créer une équipe
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => window.location.replace('/')}
+                className={`w-full min-h-[52px] px-4 rounded-sm font-black text-sm uppercase tracking-wider transition active:scale-[0.99] flex items-center justify-center gap-2 ${
+                  isArrivalSuccess
+                    ? 'bg-[#FF3B00] hover:bg-[#D93200] text-white'
+                    : 'bg-[#0E0E0E] hover:bg-[#FF3B00] text-white'
+                }`}
+              >
+                <MapPinIcon size={18} />
+                {status === 'success' && result && !result.isArrival && result.nextBeacon
+                  ? 'Voir sur la carte'
+                  : 'Retour au jeu'}
+              </button>
+            )}
+          </div>
         </div>
       </div>
     </div>
@@ -585,7 +625,7 @@ export default function ScanPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-dvh bg-alpine-topo text-slate-700 font-semibold p-6 flex items-center justify-center">
+        <div className="min-h-dvh bg-alpine-topo text-[#0E0E0E] font-bold p-6 flex items-center justify-center">
           Chargement…
         </div>
       }
