@@ -27,6 +27,7 @@ import {
   XIcon,
 } from '@/components/Icons';
 import { getBrowserSupabase } from '@/lib/client-supabase';
+import { formatDistance, getDistanceMeters } from '@/lib/distance';
 import { plural } from '@/lib/format';
 import { formatDurationFR, formatTimeShortFR } from '@/lib/san-sicario';
 import type { GameSettings, TeamStateResponse } from '@/lib/types';
@@ -113,6 +114,9 @@ function HomeContent() {
   const [teamState, setTeamState] = useState<TeamStateResponse | null>(null);
   const [isOfflineCached, setIsOfflineCached] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [userPos, setUserPos] = useState<[number, number] | null>(null);
+  const [userAlt, setUserAlt] = useState<number | null>(null);
+  const [liveNowMs, setLiveNowMs] = useState<number>(0);
   const [pendingOfflineCount, setPendingOfflineCount] = useState(0);
   const [syncMsg, setSyncMsg] = useState<{ text: string; tone: 'success' | 'warning' } | null>(
     null
@@ -135,6 +139,14 @@ function HomeContent() {
   const handleCloseQrScanner = useCallback(() => {
     setShowQrScanner(false);
   }, []);
+
+  const handleMapPositionChange = useCallback(
+    (pos: [number, number] | null, alt?: number | null) => {
+      setUserPos(pos);
+      setUserAlt(typeof alt === 'number' && Number.isFinite(alt) ? alt : null);
+    },
+    []
+  );
 
   const handleDetectedQrToken = useCallback(
     (token: string) => {
@@ -473,6 +485,28 @@ function HomeContent() {
     return () => clearInterval(intervalId);
   }, [activeTeamId, activeIsCompleted, activeGameStatus, loadTeamState]);
 
+  // Horloge locale 1s pour chrono en cours & compte à rebours avant heure limite
+  const activeIsArrivalValidated = Boolean(
+    teamState?.isArrivalValidated || teamState?.team.finished_at
+  );
+  useEffect(() => {
+    if (!activeTeamId || activeGameStatus !== 'running' || activeIsArrivalValidated) {
+      return;
+    }
+    const initTimer = setTimeout(() => {
+      setLiveNowMs(Date.now());
+    }, 0);
+    const intervalId = setInterval(() => {
+      if (!document.hidden) {
+        setLiveNowMs(Date.now());
+      }
+    }, 1000);
+    return () => {
+      clearTimeout(initTimer);
+      clearInterval(intervalId);
+    };
+  }, [activeTeamId, activeGameStatus, activeIsArrivalValidated]);
+
   useEffect(() => {
     return () => {
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -795,6 +829,43 @@ function HomeContent() {
     ? formatTimeShortFR(teamState.gameSettings.planned_end_time)
     : null;
 
+  const gameStartedMs = teamState.gameStartedAt
+    ? new Date(teamState.gameStartedAt).getTime()
+    : null;
+  const liveElapsedMs =
+    effectiveGameStatus === 'running' &&
+    !isArrivalValidated &&
+    gameStartedMs !== null &&
+    Number.isFinite(gameStartedMs) &&
+    liveNowMs > 0
+      ? Math.max(0, liveNowMs - gameStartedMs) + (team.penalty_minutes ?? 0) * 60_000
+      : null;
+
+  const plannedEndMs = teamState.gameSettings?.planned_end_time
+    ? new Date(teamState.gameSettings.planned_end_time).getTime()
+    : null;
+  const remainingToCutoffMs =
+    effectiveGameStatus === 'running' &&
+    !isArrivalValidated &&
+    plannedEndMs !== null &&
+    Number.isFinite(plannedEndMs) &&
+    liveNowMs > 0
+      ? plannedEndMs - liveNowMs
+      : null;
+  const isCutoffWarning =
+    remainingToCutoffMs !== null && remainingToCutoffMs <= 30 * 60_000;
+
+  const distanceToTargetMeters =
+    userPos && activeHasCoords
+      ? getDistanceMeters(userPos[0], userPos[1], activeBeacon.latitude!, activeBeacon.longitude!)
+      : null;
+  const targetAltitude =
+    activeBeacon && typeof activeBeacon.altitude === 'number' && Number.isFinite(activeBeacon.altitude)
+      ? Math.round(activeBeacon.altitude)
+      : null;
+  const altitudeDeltaMeters =
+    targetAltitude !== null && userAlt !== null ? targetAltitude - userAlt : null;
+
   const gameStatusLabel = isArrivalValidated
     ? 'Arrivée validée'
     : effectiveGameStatus === 'waiting'
@@ -853,6 +924,15 @@ function HomeContent() {
                       ? `${String(team.current_step).padStart(2, '0')}/${String(team.total_steps).padStart(2, '0')}`
                       : 'PARCOURS EN ATTENTE'}
                   </span>
+                  {liveElapsedMs !== null && (
+                    <>
+                      <span aria-hidden="true">•</span>
+                      <span className="font-bold text-[#FF3B00]">
+                        {formatDurationFR(liveElapsedMs)}
+                        {(team.penalty_minutes ?? 0) > 0 ? ` (+${team.penalty_minutes}m)` : ''}
+                      </span>
+                    </>
+                  )}
                   {plannedEndLabel && plannedEndLabel !== '—' && (
                     <>
                       <span aria-hidden="true">•</span>
@@ -995,6 +1075,32 @@ function HomeContent() {
                 INFO
               </span>
               <p className="leading-snug text-white/95">{teamState.gameSettings.broadcast_message}</p>
+            </div>
+          </div>
+        )}
+
+        {/* Alerte automatique 30 min avant l'heure limite (fermeture des pistes) */}
+        {isCutoffWarning && remainingToCutoffMs !== null && (
+          <div
+            role="alert"
+            className="bg-[#FFF1EC] border-2 border-[#FF3B00] rounded-sm p-3.5 flex items-start gap-2.5 text-sm font-bold text-[#0E0E0E] shadow-[3px_3px_0px_#0E0E0E]"
+          >
+            <ClockIcon size={18} className="shrink-0 mt-0.5 text-[#FF3B00]" />
+            <div className="leading-snug">
+              {remainingToCutoffMs > 0 ? (
+                <p className="tabular-nums">
+                  Fin du rallye dans{' '}
+                  <span className="text-[#FF3B00] font-black">
+                    {Math.max(1, Math.ceil(remainingToCutoffMs / 60_000))} min
+                  </span>{' '}
+                  ({plannedEndLabel}) — préparez votre retour avant la fermeture des pistes.
+                </p>
+              ) : (
+                <p>
+                  Heure limite dépassée ({plannedEndLabel}) — rejoignez le point d&apos;arrivée
+                  prudemment !
+                </p>
+              )}
             </div>
           </div>
         )}
@@ -1191,10 +1297,28 @@ function HomeContent() {
                       <span className="w-2 h-2 rounded-full bg-white shrink-0" aria-hidden="true" />
                     </div>
 
-                    <div className="p-4 space-y-2">
+                    <div className="p-4 space-y-2.5">
                       <p className="text-xl font-black tracking-tight text-[#0E0E0E] leading-tight">
                         {activeBeacon.name}
                       </p>
+
+                      {(distanceToTargetMeters !== null || targetAltitude !== null) && (
+                        <div className="flex flex-wrap items-center gap-2 font-mono text-xs tabular-nums">
+                          {distanceToTargetMeters !== null && (
+                            <span className="px-2 py-1 rounded-[2px] bg-[#0E0E0E] text-white font-bold">
+                              À {formatDistance(distanceToTargetMeters)}
+                            </span>
+                          )}
+                          {targetAltitude !== null && (
+                            <span className="px-2 py-1 rounded-[2px] bg-[#F6F5F2] border border-[#0E0E0E]/20 text-[#0E0E0E] font-bold">
+                              ALT {targetAltitude} m
+                              {altitudeDeltaMeters !== null && Math.abs(altitudeDeltaMeters) >= 15
+                                ? ` (${altitudeDeltaMeters > 0 ? '+' : ''}${altitudeDeltaMeters} m)`
+                                : ''}
+                            </span>
+                          )}
+                        </div>
+                      )}
 
                       {!activeHasCoords && (
                         <p className="text-xs font-semibold text-[#0E0E0E] bg-[#FFF1EC] border border-[#FF3B00] rounded-sm px-3 py-2">
@@ -1212,6 +1336,7 @@ function HomeContent() {
               <SkiMap
                 activeBeacon={showEndRecap ? null : activeBeacon}
                 validatedBeacons={validatedBeacons}
+                onPositionChange={handleMapPositionChange}
               />
             </section>
 

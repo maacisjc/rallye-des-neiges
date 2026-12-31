@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import {
+  checkLoginRateLimit,
   getAuthenticatedTeamId,
+  getClientIp,
   getServiceSupabase,
   isSameOriginRequest,
 } from '@/lib/server-supabase';
@@ -43,6 +45,23 @@ export async function POST(req: Request) {
       return NextResponse.json(
         { error: "Connecte-toi à ton équipe avant de scanner une balise.", requireAuth: true },
         { status: 401 }
+      );
+    }
+
+    // Rate-limit anti-spam / anti-DoS sur les scans (tolère largement la resynchro hors-ligne)
+    const ip = getClientIp(req);
+    const ipLimit = checkLoginRateLimit(`scan-ip:${ip}`, 40, 60 * 1000);
+    if (!ipLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Trop de scans envoyés en peu de temps. Patiente quelques secondes.' },
+        { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } }
+      );
+    }
+    const teamLimit = checkLoginRateLimit(`scan-team:${teamId}`, 20, 60 * 1000);
+    if (!teamLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Trop de tentatives de scan pour ton équipe. Réessaie dans quelques secondes.' },
+        { status: 429, headers: { 'Retry-After': String(teamLimit.retryAfterSec) } }
       );
     }
 

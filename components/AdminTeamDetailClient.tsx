@@ -49,6 +49,7 @@ export default function AdminTeamDetailClient({
   const [skipping, setSkipping] = useState(false);
   const [reverting, setReverting] = useState(false);
   const [updatingScanId, setUpdatingScanId] = useState<string | null>(null);
+  const [customAlertPenalties, setCustomAlertPenalties] = useState<Record<string, string>>({});
   const [resetting, setResetting] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [updatingPassword, setUpdatingPassword] = useState(false);
@@ -280,7 +281,14 @@ export default function AdminTeamDetailClient({
     }
   };
 
-  const handleConfirmGpsAlert = async (scanId: string, confirmed: boolean) => {
+  const handleConfirmGpsAlert = async (
+    scanId: string,
+    confirmed: boolean,
+    customMinutes?: number
+  ) => {
+    const appliedPenalty = confirmed
+      ? Math.max(0, Math.min(180, Math.round(customMinutes ?? gpsPenaltyDefault)))
+      : 0;
     setUpdatingScanId(scanId);
     setStatusMsg(null);
     try {
@@ -291,7 +299,7 @@ export default function AdminTeamDetailClient({
           action: 'confirm_gps_alert',
           scanId,
           confirmed,
-          penaltyMinutes: confirmed ? gpsPenaltyDefault : 0,
+          penaltyMinutes: appliedPenalty,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -806,16 +814,46 @@ export default function AdminTeamDetailClient({
                             </button>
                           </>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={updatingScanId === sc.id}
-                            onClick={() => void handleConfirmGpsAlert(sc.id, true)}
-                            className="min-h-[40px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg font-bold tabular-nums"
-                          >
-                            {updatingScanId === sc.id
-                              ? '…'
-                              : `Confirmer (+${gpsPenaltyDefault} min)`}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={180}
+                              step={5}
+                              aria-label="Minutes de pénalité"
+                              value={customAlertPenalties[sc.id] ?? String(gpsPenaltyDefault)}
+                              onChange={(e) =>
+                                setCustomAlertPenalties((prev) => ({
+                                  ...prev,
+                                  [sc.id]: e.target.value,
+                                }))
+                              }
+                              className="w-16 min-h-[40px] px-2 rounded-lg bg-[#181A1F] border border-amber-500/40 text-white text-center font-mono font-bold tabular-nums focus:border-[#FF3B00] outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={updatingScanId === sc.id}
+                              onClick={() => {
+                                const raw = customAlertPenalties[sc.id] ?? String(gpsPenaltyDefault);
+                                const parsed = Number(raw);
+                                const mins =
+                                  Number.isFinite(parsed) && parsed >= 0 && parsed <= 180
+                                    ? Math.round(parsed)
+                                    : gpsPenaltyDefault;
+                                void handleConfirmGpsAlert(sc.id, true, mins);
+                              }}
+                              className="min-h-[40px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg font-bold tabular-nums"
+                            >
+                              {updatingScanId === sc.id
+                                ? '…'
+                                : `Confirmer (+${
+                                    customAlertPenalties[sc.id] !== undefined &&
+                                    customAlertPenalties[sc.id] !== ''
+                                      ? customAlertPenalties[sc.id]
+                                      : gpsPenaltyDefault
+                                  } min)`}
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>

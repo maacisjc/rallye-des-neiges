@@ -15,7 +15,6 @@ import {
   TrophyIcon,
   WifiOffIcon,
 } from '@/components/Icons';
-import { plural } from '@/lib/format';
 import { formatTimeShortFR } from '@/lib/san-sicario';
 import type { ClueCategory, PublicBeacon } from '@/lib/types';
 

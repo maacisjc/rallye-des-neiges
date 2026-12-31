@@ -167,6 +167,7 @@ export default function AdminPage() {
   const [savingSettings, setSavingSettings] = useState(false);
   const [togglingTeamTestId, setTogglingTeamTestId] = useState<string | null>(null);
   const [updatingAlertId, setUpdatingAlertId] = useState<string | null>(null);
+  const [customAlertPenalties, setCustomAlertPenalties] = useState<Record<string, string>>({});
 
   // Balises
   const [newBeaconName, setNewBeaconName] = useState('');
@@ -515,8 +516,15 @@ export default function AdminPage() {
     }
   };
 
-  const handleConfirmGpsAlert = async (scanId: string, confirmed: boolean) => {
+  const handleConfirmGpsAlert = async (
+    scanId: string,
+    confirmed: boolean,
+    customMinutes?: number
+  ) => {
     const defaultPen = gameSettings.gps_penalty_minutes ?? 10;
+    const appliedPenalty = confirmed
+      ? Math.max(0, Math.min(180, Math.round(customMinutes ?? defaultPen)))
+      : 0;
     setUpdatingAlertId(scanId);
     setStatusMsg(null);
     try {
@@ -527,7 +535,7 @@ export default function AdminPage() {
           action: 'confirm_gps_alert',
           scanId,
           confirmed,
-          penaltyMinutes: confirmed ? defaultPen : 0,
+          penaltyMinutes: appliedPenalty,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -2257,16 +2265,50 @@ export default function AdminPage() {
                             </button>
                           </>
                         ) : (
-                          <button
-                            type="button"
-                            disabled={updatingAlertId === alert.id}
-                            onClick={() => void handleConfirmGpsAlert(alert.id, true)}
-                            className="min-h-[36px] px-3 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold tabular-nums"
-                          >
-                            {updatingAlertId === alert.id
-                              ? '…'
-                              : `Confirmer (+${gameSettings.gps_penalty_minutes ?? 10} min)`}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={180}
+                              step={5}
+                              aria-label="Minutes de pénalité"
+                              value={
+                                customAlertPenalties[alert.id] ??
+                                String(gameSettings.gps_penalty_minutes ?? 10)
+                              }
+                              onChange={(e) =>
+                                setCustomAlertPenalties((prev) => ({
+                                  ...prev,
+                                  [alert.id]: e.target.value,
+                                }))
+                              }
+                              className="w-16 min-h-[36px] px-2 rounded-lg bg-[#181A1F] border border-amber-500/40 text-white text-center font-mono font-bold tabular-nums focus:border-[#FF3B00] outline-none"
+                            />
+                            <button
+                              type="button"
+                              disabled={updatingAlertId === alert.id}
+                              onClick={() => {
+                                const defPen = gameSettings.gps_penalty_minutes ?? 10;
+                                const raw = customAlertPenalties[alert.id] ?? String(defPen);
+                                const parsed = Number(raw);
+                                const mins =
+                                  Number.isFinite(parsed) && parsed >= 0 && parsed <= 180
+                                    ? Math.round(parsed)
+                                    : defPen;
+                                void handleConfirmGpsAlert(alert.id, true, mins);
+                              }}
+                              className="min-h-[36px] px-3 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold tabular-nums"
+                            >
+                              {updatingAlertId === alert.id
+                                ? '…'
+                                : `Confirmer (+${
+                                    customAlertPenalties[alert.id] !== undefined &&
+                                    customAlertPenalties[alert.id] !== ''
+                                      ? customAlertPenalties[alert.id]
+                                      : (gameSettings.gps_penalty_minutes ?? 10)
+                                  } min)`}
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>

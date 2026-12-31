@@ -1438,13 +1438,16 @@ export function isSameOriginRequest(req: Request): boolean {
 }
 
 export function getClientIp(req: Request): string {
+  const vercelIp = req.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim();
+  if (vercelIp) return vercelIp;
+  const realIp = req.headers.get('x-real-ip')?.trim();
+  if (realIp) return realIp;
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
     const first = forwarded.split(',')[0]?.trim();
     if (first) return first;
   }
-  const realIp = req.headers.get('x-real-ip')?.trim();
-  return realIp || 'unknown';
+  return 'unknown';
 }
 
 function getRateLimitStore(): Map<string, RateLimitEntry> {

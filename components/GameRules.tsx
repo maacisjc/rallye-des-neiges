@@ -91,40 +91,57 @@ export default function GameRules({
         <WifiOffIcon size={18} className="text-[#0E0E0E] shrink-0 mt-0.5" />
         <p>
           <strong className="text-[#0E0E0E]">Mode hors-ligne :</strong> si la 4G coupe en altitude,
-          ton scan QR/NFC est enregistré sur ton téléphone et synchronisé automatiquement au retour
+          ton scan QR/NFC est enregistré sur ton téléphone (ta carte et tes indices déjà débloqués
+          restent visibles en cache). La balise suivante et son indice se débloqueront dès le retour
           du réseau.
         </p>
       </div>
 
       <div className={`flex items-start gap-3 bg-[#0E0E0E] text-white rounded-sm ${pad} text-xs`}>
         <QrCodeIcon size={16} className="text-[#FF3B00] shrink-0 mt-0.5" />
-        <p>
-          <strong className="text-[#FF3B00]">Contact organisation :</strong> Emeric{' '}
-          <a
-            href="tel:+32477079852"
-            onClick={(event) => {
-              if (!window.confirm('Appeler Emeric au 0477 07 98 52 ?')) {
-                event.preventDefault();
-              }
-            }}
-            className="underline underline-offset-2 font-bold text-white hover:text-[#FF3B00]"
-          >
-            0477 07 98 52
-          </a>
-          {' — '}Sam{' '}
-          <a
-            href="tel:+32487489796"
-            onClick={(event) => {
-              if (!window.confirm('Appeler Sam au 0487 48 97 96 ?')) {
-                event.preventDefault();
-              }
-            }}
-            className="underline underline-offset-2 font-bold text-white hover:text-[#FF3B00]"
-          >
-            0487 48 97 96
-          </a>
-          . Amusez-vous et restez prudents sur les pistes !
-        </p>
+        <div className="space-y-1.5">
+          <p>
+            <strong className="text-[#FF3B00]">Secours &amp; Urgence pistes (Italie) :</strong>{' '}
+            <a
+              href="tel:112"
+              onClick={(event) => {
+                if (!window.confirm('Appeler les secours (112) ?')) {
+                  event.preventDefault();
+                }
+              }}
+              className="underline underline-offset-2 font-black text-white hover:text-[#FF3B00]"
+            >
+              112
+            </a>
+          </p>
+          <p>
+            <strong className="text-[#FF3B00]">Contact organisation :</strong> Emeric{' '}
+            <a
+              href="tel:+32477079852"
+              onClick={(event) => {
+                if (!window.confirm('Appeler Emeric au 0477 07 98 52 ?')) {
+                  event.preventDefault();
+                }
+              }}
+              className="underline underline-offset-2 font-bold text-white hover:text-[#FF3B00]"
+            >
+              0477 07 98 52
+            </a>
+            {' — '}Sam{' '}
+            <a
+              href="tel:+32487489796"
+              onClick={(event) => {
+                if (!window.confirm('Appeler Sam au 0487 48 97 96 ?')) {
+                  event.preventDefault();
+                }
+              }}
+              className="underline underline-offset-2 font-bold text-white hover:text-[#FF3B00]"
+            >
+              0487 48 97 96
+            </a>
+            . Amusez-vous et restez prudents sur les pistes !
+          </p>
+        </div>
       </div>
     </div>
   );

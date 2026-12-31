@@ -736,8 +736,11 @@ export async function POST(req: Request) {
 
     if (body.action === 'create_beacon') {
       const name = typeof body.name === 'string' ? body.name.trim() : '';
-      if (!name) {
-        return NextResponse.json({ error: 'Le nom de la balise est requis.' }, { status: 400 });
+      if (!name || name.length > 80) {
+        return NextResponse.json(
+          { error: 'Le nom de la balise est requis (80 caractères max).' },
+          { status: 400 }
+        );
       }
 
       const isArrival = body.isArrival === true;
@@ -831,8 +834,11 @@ export async function POST(req: Request) {
 
     if (body.action === 'create_clue') {
       const content = typeof body.content === 'string' ? body.content.trim() : '';
-      if (!content) {
-        return NextResponse.json({ error: "Le texte de l'indice est requis." }, { status: 400 });
+      if (!content || content.length > 600) {
+        return NextResponse.json(
+          { error: "Le texte de l'indice est requis (600 caractères max)." },
+          { status: 400 }
+        );
       }
       const category: ClueCategory =
         body.category === 'zone' ? 'zone' : 'detail';
@@ -1114,7 +1120,7 @@ export async function POST(req: Request) {
       const teamId = typeof body.teamId === 'string' ? body.teamId.trim() : '';
       const note =
         typeof body.note === 'string' && body.note.trim()
-          ? body.note.trim()
+          ? body.note.trim().slice(0, 200)
           : 'Validation manuelle admin';
 
       if (!teamId || !UUID_REGEX.test(teamId)) {
@@ -1679,7 +1685,14 @@ export async function PATCH(req: Request) {
 
       const updates: Record<string, unknown> = {};
       if (typeof body.name === 'string' && body.name.trim()) {
-        updates.name = body.name.trim();
+        const trimmedName = body.name.trim();
+        if (trimmedName.length > 80) {
+          return NextResponse.json(
+            { error: 'Le nom de la balise ne peut pas dépasser 80 caractères.' },
+            { status: 400 }
+          );
+        }
+        updates.name = trimmedName;
       }
       if ('latitude' in body) {
         const lat =
@@ -1801,8 +1814,11 @@ export async function PATCH(req: Request) {
     if (body.action === 'update_clue') {
       const id = typeof body.id === 'string' ? body.id.trim() : '';
       const content = typeof body.content === 'string' ? body.content.trim() : '';
-      if (!id || !UUID_REGEX.test(id) || !content) {
-        return NextResponse.json({ error: "Texte d'indice invalide." }, { status: 400 });
+      if (!id || !UUID_REGEX.test(id) || !content || content.length > 600) {
+        return NextResponse.json(
+          { error: "Texte d'indice invalide (600 caractères max)." },
+          { status: 400 }
+        );
       }
 
       const patch: Record<string, unknown> = { content };
