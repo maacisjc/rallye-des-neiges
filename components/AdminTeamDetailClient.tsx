@@ -510,7 +510,7 @@ export default function AdminTeamDetailClient({
           <div className="flex items-center gap-3 min-w-0">
             <Link
               href="/admin"
-              className="min-h-[40px] px-3 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 rounded-md text-xs font-bold shrink-0 inline-flex items-center gap-1.5 text-neutral-200 transition"
+              className="min-h-[44px] px-3 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 rounded-md text-xs font-bold shrink-0 inline-flex items-center gap-1.5 text-neutral-200 transition"
             >
               <ArrowLeftIcon size={15} /> Admin
             </Link>
@@ -527,7 +527,7 @@ export default function AdminTeamDetailClient({
             disabled={refreshing}
             onClick={() => void loadDetail()}
             aria-label="Rafraîchir la fiche"
-            className="min-h-[40px] min-w-[40px] px-3 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 disabled:opacity-60 rounded-md flex items-center justify-center shrink-0 text-neutral-200 transition"
+            className="min-h-[44px] min-w-[44px] px-3 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 disabled:opacity-60 rounded-md flex items-center justify-center shrink-0 text-neutral-200 transition"
           >
             <RefreshIcon size={16} className={refreshing ? 'animate-spin' : ''} />
           </button>
@@ -808,7 +808,7 @@ export default function AdminTeamDetailClient({
                               type="button"
                               disabled={updatingScanId === sc.id}
                               onClick={() => void handleConfirmGpsAlert(sc.id, false)}
-                              className="min-h-[40px] px-3 bg-[#23252C] hover:bg-[#2F323B] disabled:opacity-50 text-slate-200 rounded-lg font-bold"
+                              className="min-h-[44px] px-3 bg-[#23252C] hover:bg-[#2F323B] disabled:opacity-50 text-slate-200 rounded-lg font-bold"
                             >
                               Annuler
                             </button>
@@ -828,7 +828,7 @@ export default function AdminTeamDetailClient({
                                   [sc.id]: e.target.value,
                                 }))
                               }
-                              className="w-16 min-h-[40px] px-2 rounded-lg bg-[#181A1F] border border-amber-500/40 text-white text-center font-mono font-bold tabular-nums focus:border-[#FF3B00] outline-none"
+                              className="w-16 min-h-[44px] px-2 rounded-lg bg-[#181A1F] border border-amber-500/40 text-white text-center font-mono font-bold tabular-nums focus:border-[#FF3B00] outline-none"
                             />
                             <button
                               type="button"
@@ -842,7 +842,7 @@ export default function AdminTeamDetailClient({
                                     : gpsPenaltyDefault;
                                 void handleConfirmGpsAlert(sc.id, true, mins);
                               }}
-                              className="min-h-[40px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg font-bold tabular-nums"
+                              className="min-h-[44px] px-3 bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white rounded-lg font-bold tabular-nums"
                             >
                               {updatingScanId === sc.id
                                 ? '…'

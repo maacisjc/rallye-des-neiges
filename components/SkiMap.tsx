@@ -349,6 +349,7 @@ const SkiMap = memo(function SkiMap({
             <TileLayer
               attribution='&copy; OpenStreetMap'
               url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              crossOrigin="anonymous"
               maxNativeZoom={19}
               maxZoom={18}
               updateWhenIdle={true}
@@ -371,6 +372,7 @@ const SkiMap = memo(function SkiMap({
             <TileLayer
               attribution='&copy; OpenTopoMap'
               url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
+              crossOrigin="anonymous"
               maxNativeZoom={17}
               maxZoom={18}
               updateWhenIdle={true}
@@ -393,6 +395,7 @@ const SkiMap = memo(function SkiMap({
           <TileLayer
             attribution='&copy; OpenSnowMap'
             url="https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png"
+            crossOrigin="anonymous"
             minZoom={11}
             maxNativeZoom={18}
             maxZoom={18}

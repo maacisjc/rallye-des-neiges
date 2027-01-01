@@ -116,13 +116,13 @@ function buildNumberedIcon(
       out: { bg: '#ea580c', ring: '#ffffff', shadow: 'rgba(234,88,12,0.55)', size: 28 },
       dirty: { bg: '#d97706', ring: '#fef08a', shadow: 'rgba(217,119,6,0.6)', size: 30 },
       selected: { bg: '#2563eb', ring: '#ffffff', shadow: 'rgba(37,99,235,0.65)', size: 34 },
-      move: { bg: '#2563eb', ring: '#93c5fd', shadow: 'rgba(37,99,235,0.75)', size: 36 },
+      move: { bg: '#FF3B00', ring: '#ffffff', shadow: 'rgba(255,59,0,0.75)', size: 36 },
     }[variant];
 
     const half = Math.round(palette.size / 2);
     const pulse =
       variant === 'move'
-        ? 'box-shadow:0 0 0 4px rgba(59,130,246,0.35),0 6px 16px rgba(15,23,42,0.45);'
+        ? 'box-shadow:0 0 0 4px rgba(255,59,0,0.35),0 6px 16px rgba(14,14,14,0.5);'
         : `box-shadow:0 0 0 2px #0f172a,0 4px 12px ${palette.shadow};`;
 
     const label = variant === 'start' ? `★${orderNum}` : String(orderNum);
@@ -545,7 +545,11 @@ export default function AdminBeaconsMap({
           isFullscreen
             ? 'fixed inset-0 z-[90] w-screen h-dvh bg-[#111214] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]'
             : `relative z-0 isolate w-full h-[380px] sm:h-[460px] rounded-2xl overflow-hidden border shadow-inner bg-[#111214] ${
-                mapMode.type !== 'view' ? 'border-cyan-400/70' : 'border-white/[0.12]'
+                mapMode.type === 'move'
+                  ? 'border-[#FF3B00]/80'
+                  : mapMode.type === 'new'
+                    ? 'border-cyan-400/70'
+                    : 'border-white/[0.12]'
               }`
         }
       >
@@ -578,6 +582,7 @@ export default function AdminBeaconsMap({
             <TileLayer
               attribution='&copy; OpenStreetMap'
               url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+              crossOrigin="anonymous"
               maxNativeZoom={19}
               maxZoom={18}
               updateWhenIdle={true}
@@ -600,6 +605,7 @@ export default function AdminBeaconsMap({
             <TileLayer
               attribution='&copy; OpenTopoMap'
               url="https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png"
+              crossOrigin="anonymous"
               maxNativeZoom={17}
               maxZoom={18}
               updateWhenIdle={true}
@@ -623,6 +629,7 @@ export default function AdminBeaconsMap({
             <TileLayer
               attribution='&copy; OpenSnowMap'
               url="https://tiles.opensnowmap.org/pistes/{z}/{x}/{y}.png"
+              crossOrigin="anonymous"
               minZoom={11}
               maxNativeZoom={18}
               maxZoom={18}
@@ -883,9 +890,9 @@ export default function AdminBeaconsMap({
 
         {/* Bandeau contextuel : déplacement d'une balise existante */}
         {mapMode.type === 'move' && movingBeacon && (
-          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-[#111214]/95 border border-blue-400/70 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="absolute top-2.5 left-2.5 right-16 z-[1000] bg-[#0E0E0E]/95 border border-[#FF3B00]/80 text-white rounded-xl px-3 py-2 shadow-lg flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
-              <MoveIcon size={15} className="text-blue-300 shrink-0" />
+              <MoveIcon size={15} className="text-[#FF3B00] shrink-0" />
               <span className="font-semibold truncate">
                 Clique sur la carte ou glisse « {movingBeacon.name} »
               </span>

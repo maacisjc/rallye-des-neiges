@@ -29,7 +29,7 @@ export default function GameRules({
   return (
     <div className="space-y-2.5 text-sm text-[#0E0E0E]/85 leading-relaxed">
       <div className={`flex items-start gap-3 bg-[#F6F5F2] border border-[#0E0E0E]/15 rounded-sm ${pad}`}>
-        <CompassIcon size={18} className="text-[#FF3B00] shrink-0 mt-0.5" />
+        <CompassIcon size={18} className="text-[#C42900] shrink-0 mt-0.5" />
         <p>
           <strong className="text-[#0E0E0E]">Format course à ski :</strong> la position précise de ta
           balise cible est affichée sur la carte. Rejoins tes balises dans l&apos;ordre indiqué et
@@ -38,7 +38,7 @@ export default function GameRules({
       </div>
 
       <div className={`flex items-start gap-3 bg-[#F6F5F2] border border-[#0E0E0E]/15 rounded-sm ${pad}`}>
-        <TicketIcon size={18} className="text-[#FF3B00] shrink-0 mt-0.5" />
+        <TicketIcon size={18} className="text-[#C42900] shrink-0 mt-0.5" />
         <p>
           <strong className="text-[#0E0E0E]">Indices &amp; Chasse au Fût :</strong> chaque balise
           débloque un indice (d&apos;abord des <em>Détails</em> visuels, puis la <em>Zone</em>). Les
@@ -47,8 +47,8 @@ export default function GameRules({
         </p>
       </div>
 
-      <div className={`flex items-start gap-3 bg-[#FFF1EC] border-2 border-[#FF3B00] rounded-sm ${pad}`}>
-        <FlagIcon size={18} className="text-[#FF3B00] shrink-0 mt-0.5" />
+      <div className={`flex items-start gap-3 bg-[#FFF1EC] border-2 border-[#C42900] rounded-sm ${pad}`}>
+        <FlagIcon size={18} className="text-[#C42900] shrink-0 mt-0.5" />
         <p className="text-[#0E0E0E]">
           <strong>Arrivée anticipée autorisée :</strong> dès que vous trouvez le Fût, scannez la
           balise <strong>Arrivée</strong> même si vous n&apos;avez pas validé toutes les balises du
@@ -66,7 +66,7 @@ export default function GameRules({
       </div>
 
       <div className={`flex items-start gap-3 bg-[#F6F5F2] border border-[#0E0E0E]/15 rounded-sm ${pad}`}>
-        <AlertTriangleIcon size={18} className="text-[#FF3B00] shrink-0 mt-0.5" />
+        <AlertTriangleIcon size={18} className="text-[#C42900] shrink-0 mt-0.5" />
         <p>
           <strong className="text-[#0E0E0E]">Fair-play &amp; pénalités :</strong> équipe groupée sur
           les pistes (hors-piste interdit), ne pas déplacer ni masquer les balises. Une alerte GPS
@@ -77,8 +77,8 @@ export default function GameRules({
       </div>
 
       {endTimeLabel && endTimeLabel !== '—' && (
-        <div className={`flex items-start gap-3 bg-[#FFF1EC] border border-[#FF3B00]/50 rounded-sm ${pad}`}>
-          <ClockIcon size={18} className="text-[#FF3B00] shrink-0 mt-0.5" />
+        <div className={`flex items-start gap-3 bg-[#FFF1EC] border border-[#C42900]/50 rounded-sm ${pad}`}>
+          <ClockIcon size={18} className="text-[#C42900] shrink-0 mt-0.5" />
           <p className="text-[#0E0E0E]">
             <strong>Heure limite :</strong> fin du rallye prévue à{' '}
             <strong className="tabular-nums">{endTimeLabel}</strong> (avant la fermeture des pistes).
@@ -98,44 +98,29 @@ export default function GameRules({
       </div>
 
       <div className={`flex items-start gap-3 bg-[#0E0E0E] text-white rounded-sm ${pad} text-xs`}>
-        <QrCodeIcon size={16} className="text-[#FF3B00] shrink-0 mt-0.5" />
-        <div className="space-y-1.5">
-          <p>
-            <strong className="text-[#FF3B00]">Secours &amp; Urgence pistes (Italie) :</strong>{' '}
+        <QrCodeIcon size={16} className="text-[#FF7A52] shrink-0 mt-0.5" />
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <strong className="text-[#FF7A52]">Secours &amp; Urgence pistes (Italie) :</strong>
             <a
               href="tel:112"
-              onClick={(event) => {
-                if (!window.confirm('Appeler les secours (112) ?')) {
-                  event.preventDefault();
-                }
-              }}
-              className="underline underline-offset-2 font-black text-white hover:text-[#FF3B00]"
+              className="inline-flex items-center justify-center min-h-[44px] px-3.5 rounded-sm bg-[#C42900] hover:bg-[#A62200] text-white font-black tracking-wide transition"
             >
-              112
+              Appeler le 112
             </a>
-          </p>
+          </div>
           <p>
-            <strong className="text-[#FF3B00]">Contact organisation :</strong> Emeric{' '}
+            <strong className="text-[#FF7A52]">Contact organisation :</strong> Emeric{' '}
             <a
               href="tel:+32477079852"
-              onClick={(event) => {
-                if (!window.confirm('Appeler Emeric au 0477 07 98 52 ?')) {
-                  event.preventDefault();
-                }
-              }}
-              className="underline underline-offset-2 font-bold text-white hover:text-[#FF3B00]"
+              className="inline-flex items-center min-h-[36px] underline underline-offset-2 font-bold text-white hover:text-[#FF7A52]"
             >
               0477 07 98 52
             </a>
             {' — '}Sam{' '}
             <a
               href="tel:+32487489796"
-              onClick={(event) => {
-                if (!window.confirm('Appeler Sam au 0487 48 97 96 ?')) {
-                  event.preventDefault();
-                }
-              }}
-              className="underline underline-offset-2 font-bold text-white hover:text-[#FF3B00]"
+              className="inline-flex items-center min-h-[36px] underline underline-offset-2 font-bold text-white hover:text-[#FF7A52]"
             >
               0487 48 97 96
             </a>

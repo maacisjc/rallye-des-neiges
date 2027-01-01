@@ -130,6 +130,7 @@ function HomeContent() {
   const [cluesExpandedAll, setCluesExpandedAll] = useState(true);
   const [expandedClueSteps, setExpandedClueSteps] = useState<Record<number, boolean>>({});
 
+  const teamStateRef = useRef<TeamStateResponse | null>(null);
   const lastStateJsonRef = useRef<string | null>(null);
   const lastTeamStepRef = useRef<{ id: string; step: number } | null>(null);
   const teamStateEtagRef = useRef<string | null>(null);
@@ -215,6 +216,7 @@ function HomeContent() {
               } catch {
                 // Ignore storage errors
               }
+              teamStateRef.current = null;
               setTeamState(null);
             }
             return;
@@ -281,6 +283,7 @@ function HomeContent() {
 
           lastStateJsonRef.current = nextJson;
           lastTeamStepRef.current = { id: data.team.id, step: data.team.current_step };
+          teamStateRef.current = data;
           setTeamState(data);
         } catch {
           // Hors-ligne / zone blanche : restaurer le dernier état mis en cache plutôt que renvoyer au login
@@ -293,6 +296,7 @@ function HomeContent() {
               }
               lastStateJsonRef.current = JSON.stringify(cached);
               lastTeamStepRef.current = { id: cached.team.id, step: cached.team.current_step };
+              teamStateRef.current = cached;
               setTeamState(cached);
               setIsOfflineCached(true);
             }
@@ -377,29 +381,48 @@ function HomeContent() {
           continue;
         }
 
-        try {
-          const res = await fetch('/api/scan', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              token: item.token,
-              scannedAt: item.scannedAt,
-              client_id: item.client_id,
-              geo: item.geo,
-            }),
-            signal: AbortSignal.timeout(8000),
-          });
-          if (res.ok) {
-            syncedCount++;
-          } else if (DEFINITIVE_SCAN_ERROR_STATUSES.has(res.status)) {
-            const errData = (await res.json().catch(() => ({}))) as { error?: string };
-            if (errData.error) {
-              rejectedMessages.push(errData.error);
+        let delivered = false;
+        let definitiveRejection = false;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          try {
+            const res = await fetch('/api/scan', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                token: item.token,
+                scannedAt: item.scannedAt,
+                client_id: item.client_id,
+                geo: item.geo,
+              }),
+              signal: AbortSignal.timeout(8000),
+            });
+            if (res.ok) {
+              syncedCount++;
+              delivered = true;
+              break;
             }
-          } else {
-            remaining.push({ ...item, teamId: item.teamId ?? activeTeamId });
+            if (DEFINITIVE_SCAN_ERROR_STATUSES.has(res.status)) {
+              const errData = (await res.json().catch(() => ({}))) as { error?: string };
+              if (errData.error) {
+                rejectedMessages.push(errData.error);
+              }
+              definitiveRejection = true;
+              break;
+            }
+            if (res.status === 429 && attempt < 2) {
+              const retryAfterRaw = Number.parseInt(res.headers.get('Retry-After') || '3', 10);
+              const retryAfterSec = Number.isFinite(retryAfterRaw)
+                ? Math.min(10, Math.max(1, retryAfterRaw))
+                : 3;
+              await new Promise((resolve) => setTimeout(resolve, retryAfterSec * 1000));
+              continue;
+            }
+            break;
+          } catch {
+            break;
           }
-        } catch {
+        }
+        if (!delivered && !definitiveRejection) {
           remaining.push({ ...item, teamId: item.teamId ?? activeTeamId });
         }
       }
@@ -477,6 +500,10 @@ function HomeContent() {
     };
   }, [loadTeamState, syncOfflineScans]);
 
+  useEffect(() => {
+    teamStateRef.current = teamState;
+  }, [teamState]);
+
   // Abonnement Realtime léger (importé paresseusement après authentification) :
   // applique directement les broadcasts/paramètres sans tempête de requêtes HTTP simultanées
   const activeTeamId = teamState?.team.id ?? null;
@@ -508,71 +535,73 @@ function HomeContent() {
             },
             (payload) => {
               const row = payload.new as Partial<GameSettings> | undefined;
-              if (!row) {
+              const prev = teamStateRef.current;
+              if (!row || !prev) {
                 void loadTeamState({ notifyOnAdvance: false, force: true });
                 return;
               }
 
-              let phaseTransitioned = false;
-              setTeamState((prev) => {
-                if (!prev) return prev;
-                const prevSettings = prev.gameSettings;
-                const nextPhase = row.phase ?? prevSettings?.phase;
-                const nextStarted =
-                  typeof row.is_started === 'boolean'
-                    ? row.is_started
-                    : (prevSettings?.is_started ?? true);
+              const prevSettings = prev.gameSettings;
+              const nextPhase = row.phase ?? prevSettings?.phase;
+              const nextStarted =
+                typeof row.is_started === 'boolean'
+                  ? row.is_started
+                  : (prevSettings?.is_started ?? true);
+              const nextGameStatus: TeamStateResponse['gameStatus'] =
+                nextPhase === 'finished' ? 'finished' : prev.gameStatus;
 
-                if (
-                  (prevSettings && prevSettings.phase !== nextPhase) ||
-                  (prevSettings && prevSettings.is_started !== nextStarted)
-                ) {
-                  phaseTransitioned = true;
-                }
+              const phaseTransitioned = Boolean(
+                (prevSettings && prevSettings.phase !== nextPhase) ||
+                  (prevSettings && prevSettings.is_started !== nextStarted) ||
+                  prev.gameStatus !== nextGameStatus
+              );
 
-                const mergedSettings: GameSettings = {
-                  phase: nextPhase,
-                  planned_start_time:
-                    'planned_start_time' in row
-                      ? (row.planned_start_time ?? null)
-                      : (prevSettings?.planned_start_time ?? null),
-                  planned_end_time:
-                    'planned_end_time' in row
-                      ? (row.planned_end_time ?? null)
-                      : (prevSettings?.planned_end_time ?? null),
-                  is_started: nextStarted,
-                  registrations_open:
-                    typeof row.registrations_open === 'boolean'
-                      ? row.registrations_open
-                      : (prevSettings?.registrations_open ?? true),
-                  allow_reverse:
-                    typeof row.allow_reverse === 'boolean'
-                      ? row.allow_reverse
-                      : prevSettings?.allow_reverse,
-                  broadcast_message:
-                    'broadcast_message' in row
-                      ? (row.broadcast_message ?? null)
-                      : (prevSettings?.broadcast_message ?? null),
-                  broadcast_updated_at:
-                    'broadcast_updated_at' in row
-                      ? (row.broadcast_updated_at ?? null)
-                      : (prevSettings?.broadcast_updated_at ?? null),
-                  gps_penalty_minutes:
-                    typeof row.gps_penalty_minutes === 'number'
-                      ? row.gps_penalty_minutes
-                      : (prevSettings?.gps_penalty_minutes ?? 10),
-                  updated_at: row.updated_at ?? prevSettings?.updated_at ?? null,
-                };
+              const mergedSettings: GameSettings = {
+                phase: nextPhase,
+                planned_start_time:
+                  'planned_start_time' in row
+                    ? (row.planned_start_time ?? null)
+                    : (prevSettings?.planned_start_time ?? null),
+                planned_end_time:
+                  'planned_end_time' in row
+                    ? (row.planned_end_time ?? null)
+                    : (prevSettings?.planned_end_time ?? null),
+                is_started: nextStarted,
+                registrations_open:
+                  typeof row.registrations_open === 'boolean'
+                    ? row.registrations_open
+                    : (prevSettings?.registrations_open ?? true),
+                allow_reverse:
+                  typeof row.allow_reverse === 'boolean'
+                    ? row.allow_reverse
+                    : prevSettings?.allow_reverse,
+                broadcast_message:
+                  'broadcast_message' in row
+                    ? (row.broadcast_message ?? null)
+                    : (prevSettings?.broadcast_message ?? null),
+                broadcast_updated_at:
+                  'broadcast_updated_at' in row
+                    ? (row.broadcast_updated_at ?? null)
+                    : (prevSettings?.broadcast_updated_at ?? null),
+                gps_penalty_minutes:
+                  typeof row.gps_penalty_minutes === 'number'
+                    ? row.gps_penalty_minutes
+                    : (prevSettings?.gps_penalty_minutes ?? 10),
+                updated_at: row.updated_at ?? prevSettings?.updated_at ?? null,
+              };
 
-                const nextState: TeamStateResponse = {
-                  ...prev,
-                  gameStatus: nextPhase === 'finished' ? 'finished' : prev.gameStatus,
-                  gameSettings: mergedSettings,
-                };
+              const nextState: TeamStateResponse = {
+                ...prev,
+                gameStatus: nextGameStatus,
+                gameSettings: mergedSettings,
+              };
+
+              teamStateRef.current = nextState;
+              lastStateJsonRef.current = JSON.stringify(nextState);
+              if (nextStarted || prev.team.is_test || nextGameStatus === 'finished') {
                 writeCachedTeamState(nextState);
-                lastStateJsonRef.current = JSON.stringify(nextState);
-                return nextState;
-              });
+              }
+              setTeamState(nextState);
 
               if (phaseTransitioned) {
                 // Petit jitter aléatoire (0-800 ms) pour éviter un pic simultané sur le serveur
@@ -713,6 +742,7 @@ function HomeContent() {
       // Ignore storage errors
     }
     setSyncMsg(null);
+    teamStateRef.current = null;
     setTeamState(null);
     setTeamName('');
     setPassword('');
@@ -772,7 +802,7 @@ function HomeContent() {
                   }}
                   className={`min-h-[44px] rounded-[2px] text-xs sm:text-sm font-extrabold uppercase tracking-wider transition ${
                     authMode === 'login'
-                      ? 'bg-[#FF3B00] text-white'
+                      ? 'bg-[#C42900] text-white'
                       : 'text-white/75 hover:text-white'
                   }`}
                 >
@@ -786,7 +816,7 @@ function HomeContent() {
                   }}
                   className={`min-h-[44px] rounded-[2px] text-xs sm:text-sm font-extrabold uppercase tracking-wider transition ${
                     authMode === 'register'
-                      ? 'bg-[#FF3B00] text-white'
+                      ? 'bg-[#C42900] text-white'
                       : 'text-white/75 hover:text-white'
                   }`}
                 >
@@ -880,8 +910,8 @@ function HomeContent() {
                   disabled={submittingAuth || (authMode === 'register' && !registrationsOpen)}
                   className={`w-full min-h-[52px] px-4 py-3 rounded-sm font-black text-sm uppercase tracking-wider text-white transition active:scale-[0.99] disabled:opacity-60 flex items-center justify-center gap-2 ${
                     authMode === 'register'
-                      ? 'bg-[#FF3B00] hover:bg-[#D93200]'
-                      : 'bg-[#0E0E0E] hover:bg-[#FF3B00]'
+                      ? 'bg-[#C42900] hover:bg-[#A62200]'
+                      : 'bg-[#0E0E0E] hover:bg-[#C42900]'
                   }`}
                 >
                   {submittingAuth ? (
@@ -976,9 +1006,9 @@ function HomeContent() {
       : effectiveGameStatus === 'finished'
         ? 'bg-[#0E0E0E] text-white border-[#0E0E0E]'
         : allCourseBeaconsDone
-          ? 'bg-[#FF3B00] text-white border-[#FF3B00]'
+          ? 'bg-[#C42900] text-white border-[#C42900]'
           : hasRoute
-            ? 'bg-[#FF3B00] text-white border-[#FF3B00]'
+            ? 'bg-[#C42900] text-white border-[#C42900]'
             : 'bg-[#F6F5F2] text-[#0E0E0E] border-[#0E0E0E]/30';
 
   const emptyClueMessage =
@@ -1101,7 +1131,7 @@ function HomeContent() {
               <div className="flex justify-between text-[10px] font-mono text-[#6B6A66] leading-none tabular-nums">
                 <span>01</span>
                 {!isCompleted && !isArrivalValidated ? (
-                  <span className="text-[#FF3B00] font-bold">
+                  <span className="text-[#C42900] font-bold">
                     ▲ CIBLE {String(team.current_step + 1).padStart(2, '0')}
                   </span>
                 ) : (
@@ -1126,7 +1156,7 @@ function HomeContent() {
               onClick={() => setActivePlayerTab('course')}
               className={`min-h-[42px] rounded-[2px] text-xs font-extrabold uppercase tracking-wider transition flex items-center justify-center gap-1.5 ${
                 activePlayerTab === 'course'
-                  ? 'bg-[#FF3B00] text-white'
+                  ? 'bg-[#C42900] text-white'
                   : 'text-white/75 hover:text-white'
               }`}
             >
@@ -1138,7 +1168,7 @@ function HomeContent() {
               onClick={() => setActivePlayerTab('clues')}
               className={`min-h-[42px] rounded-[2px] text-xs font-extrabold uppercase tracking-wider transition flex items-center justify-center gap-1.5 ${
                 activePlayerTab === 'clues'
-                  ? 'bg-[#FF3B00] text-white'
+                  ? 'bg-[#C42900] text-white'
                   : 'text-white/75 hover:text-white'
               }`}
             >
@@ -1161,7 +1191,7 @@ function HomeContent() {
           >
             <div className="h-1.5 mirus-hazard" aria-hidden="true" />
             <div className="p-3.5 flex items-start gap-2.5 text-sm font-semibold">
-              <span className="px-1.5 py-0.5 bg-[#FF3B00] text-white font-mono text-[11px] font-black uppercase shrink-0 mt-0.5">
+              <span className="px-1.5 py-0.5 bg-[#C42900] text-white font-mono text-[11px] font-black uppercase shrink-0 mt-0.5">
                 INFO
               </span>
               <p className="leading-snug text-white/95">{teamState.gameSettings.broadcast_message}</p>
@@ -1200,7 +1230,7 @@ function HomeContent() {
                   {isArrivalValidated ? <TrophyIcon size={24} /> : <FlagIcon size={24} />}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-[11px] font-mono font-bold uppercase tracking-widest text-[#FF3B00]">
+                  <p className="text-[11px] font-mono font-bold uppercase tracking-widest text-[#FF6A3D]">
                     {isArrivalValidated ? 'ARRIVÉE VALIDÉE' : 'RALLYE CLÔTURÉ'}
                   </p>
                   <h2 className="text-xl font-black leading-tight mt-0.5">
@@ -1228,7 +1258,7 @@ function HomeContent() {
                 <p className="text-[10px] font-bold uppercase tracking-wider text-white/60">
                   Temps net
                 </p>
-                <p className="text-xl font-black tabular-nums mt-0.5 text-[#FF3B00]">
+                <p className="text-xl font-black tabular-nums mt-0.5 text-[#FF6A3D]">
                   {team.net_elapsed_ms != null ? formatDurationFR(team.net_elapsed_ms) : '—'}
                 </p>
                 {(team.penalty_minutes ?? 0) > 0 && (
@@ -1297,7 +1327,7 @@ function HomeContent() {
                 type="button"
                 disabled={refreshing}
                 onClick={() => void loadTeamState({ showSpinner: true, notifyOnAdvance: true })}
-                className="min-h-[44px] px-3.5 bg-[#0E0E0E] hover:bg-[#FF3B00] disabled:opacity-60 text-white rounded-sm text-xs font-black uppercase tracking-wider shrink-0 transition"
+                className="min-h-[44px] px-3.5 bg-[#0E0E0E] hover:bg-[#C42900] disabled:opacity-60 text-white rounded-sm text-xs font-black uppercase tracking-wider shrink-0 transition"
               >
                 Réessayer
               </button>
@@ -1318,7 +1348,7 @@ function HomeContent() {
               <button
                 type="button"
                 onClick={() => void syncOfflineScans()}
-                className="min-h-[44px] px-4 bg-[#0E0E0E] hover:bg-[#FF3B00] text-white rounded-sm text-xs font-black uppercase tracking-wider shrink-0 transition"
+                className="min-h-[44px] px-4 bg-[#0E0E0E] hover:bg-[#C42900] text-white rounded-sm text-xs font-black uppercase tracking-wider shrink-0 transition"
               >
                 Synchroniser
               </button>
@@ -1343,7 +1373,7 @@ function HomeContent() {
                 </div>
               ) : allCourseBeaconsDone ? (
                 <div className="bg-[#0E0E0E] text-white border-2 border-[#0E0E0E] rounded-sm p-5 shadow-[4px_4px_0px_#FF3B00] space-y-2.5">
-                  <div className="flex items-center gap-2 text-[#FF3B00] font-black text-base uppercase tracking-tight">
+                  <div className="flex items-center gap-2 text-[#FF6A3D] font-black text-base uppercase tracking-tight">
                     <FlagIcon size={20} />
                     <span>Toutes vos balises sont validées !</span>
                   </div>
@@ -1354,7 +1384,7 @@ function HomeContent() {
                   <button
                     type="button"
                     onClick={() => setActivePlayerTab('clues')}
-                    className="min-h-[44px] px-4 bg-[#FF3B00] hover:bg-[#D93200] text-white rounded-sm text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5 transition"
+                    className="min-h-[44px] px-4 bg-[#C42900] hover:bg-[#A62200] text-white rounded-sm text-xs font-black uppercase tracking-wider inline-flex items-center gap-1.5 transition"
                   >
                     <TicketIcon size={15} />
                     Ouvrir mes {plural(unlockedClues.length, 'indice')}
@@ -1362,7 +1392,7 @@ function HomeContent() {
                 </div>
               ) : activeBeacon ? (
                 <div className="bg-white border-2 border-[#0E0E0E] rounded-sm overflow-hidden shadow-[4px_4px_0px_#0E0E0E]">
-                  <div className="bg-[#FF3B00] text-white px-4 py-2 flex items-center justify-between gap-2">
+                  <div className="bg-[#C42900] text-white px-4 py-2 flex items-center justify-between gap-2">
                     <span className="text-xs font-mono font-bold uppercase tracking-widest tabular-nums">
                       OBJECTIF // BALISE {String(team.current_step + 1).padStart(2, '0')} SUR{' '}
                       {String(team.total_steps).padStart(2, '0')}
@@ -1438,7 +1468,7 @@ function HomeContent() {
                         <CheckIcon size={13} />
                       </span>
                       <span className="font-bold text-[#0E0E0E] truncate">
-                        <span className="font-mono text-[#FF3B00] tabular-nums mr-1.5">
+                        <span className="font-mono text-[#C42900] tabular-nums mr-1.5">
                           #{String(b.step_number).padStart(2, '0')}
                         </span>
                         {b.name}
@@ -1463,7 +1493,7 @@ function HomeContent() {
         {activePlayerTab === 'clues' && (
           <section className="space-y-3">
             <div className="bg-[#0E0E0E] text-white border-l-4 border-[#FF3B00] rounded-sm p-3.5 text-xs leading-relaxed">
-              <strong className="font-mono uppercase text-[#FF3B00]">CHASSE AU FÛT :</strong> ces
+              <strong className="font-mono uppercase text-[#FF6A3D]">CHASSE AU FÛT :</strong> ces
               indices mènent uniquement à la balise <strong>Arrivée</strong> (absente de la carte).
               Dès que vous trouvez le Fût, scannez-la pour arrêter votre chrono — même avant
               d&apos;avoir fini toutes vos balises !
@@ -1482,7 +1512,7 @@ function HomeContent() {
                     setCluesExpandedAll(next);
                     setExpandedClueSteps({});
                   }}
-                  className="min-h-[44px] px-2.5 text-xs font-bold text-[#FF3B00] hover:text-[#D93200] rounded-sm"
+                  className="min-h-[44px] px-2.5 text-xs font-bold text-[#C42900] hover:text-[#A62200] rounded-sm"
                 >
                   {cluesExpandedAll ? 'Tout replier' : 'Tout déplier'}
                 </button>
@@ -1513,7 +1543,7 @@ function HomeContent() {
                         onClick={() => toggleClue(clue.step_number)}
                         aria-expanded={isOpen}
                         className={`w-full min-h-[48px] px-4 py-3 flex items-center justify-between gap-3 text-left ${
-                          isZone ? 'bg-[#FF3B00] text-white' : 'bg-[#F6F5F2] text-[#0E0E0E]'
+                          isZone ? 'bg-[#C42900] text-white' : 'bg-[#F6F5F2] text-[#0E0E0E]'
                         }`}
                       >
                         <div className="flex items-center gap-2 font-mono">
@@ -1589,7 +1619,7 @@ function HomeContent() {
               className={`w-full min-h-[54px] active:scale-[0.99] rounded-sm text-sm sm:text-base font-black uppercase tracking-wider text-white transition flex items-center justify-center gap-2.5 px-4 shadow-[3px_3px_0px_#0E0E0E] ${
                 allCourseBeaconsDone
                   ? 'bg-emerald-600 hover:bg-emerald-700'
-                  : 'bg-[#FF3B00] hover:bg-[#D93200]'
+                  : 'bg-[#C42900] hover:bg-[#A62200]'
               }`}
             >
               <QrCodeIcon size={20} />
@@ -1692,7 +1722,7 @@ const LiveRaceElapsed = memo(function LiveRaceElapsed({
   return (
     <>
       <span aria-hidden="true">•</span>
-      <span className="font-bold text-[#FF3B00]">
+      <span className="font-bold text-[#C42900]">
         {formatDurationFR(elapsedMs)}
         {penaltyMinutes > 0 ? ` (+${penaltyMinutes}m)` : ''}
       </span>
@@ -1740,7 +1770,7 @@ const CutoffWarningBanner = memo(function CutoffWarningBanner({
         {remainingToCutoffMs > 0 ? (
           <p className="tabular-nums">
             Fin du rallye dans{' '}
-            <span className="text-[#FF3B00] font-black">
+            <span className="text-[#C42900] font-black">
               {Math.max(1, Math.ceil(remainingToCutoffMs / 60_000))} min
             </span>{' '}
             ({plannedEndLabel}) — préparez votre retour avant la fermeture des pistes.
@@ -1801,7 +1831,7 @@ function HelpModal({
         <button
           type="button"
           onClick={onClose}
-          className="w-full min-h-[48px] bg-[#0E0E0E] hover:bg-[#FF3B00] text-white rounded-sm text-sm font-black uppercase tracking-wider transition shrink-0"
+          className="w-full min-h-[48px] bg-[#0E0E0E] hover:bg-[#C42900] text-white rounded-sm text-sm font-black uppercase tracking-wider transition shrink-0"
         >
           Compris
         </button>

@@ -209,26 +209,44 @@ export async function GET(req: Request) {
         });
       }
 
-      return jsonWithEtag(req, {
-        team: {
-          ...result.team,
-          is_test: isTest,
-          finished_at: result.team.finished_at ?? null,
-          penalty_minutes: result.team.penalty_minutes ?? 0,
-          net_elapsed_ms: result.team.net_elapsed_ms ?? null,
-        },
+      const resolvedGameStatus: GameStatus =
+        isTest && !gameSettings.is_started && gameStatus !== 'finished'
+          ? 'running'
+          : gameStatus;
+
+      const teamPayload = {
+        ...result.team,
+        is_test: isTest,
+        finished_at: result.team.finished_at ?? null,
+        penalty_minutes: result.team.penalty_minutes ?? 0,
+        net_elapsed_ms: result.team.net_elapsed_ms ?? null,
+      };
+
+      const payload: TeamStateResponse = {
+        team: teamPayload,
         activeBeacon: result.activeBeacon ?? null,
         validatedBeacons: result.validatedBeacons ?? [],
         unlockedClues: result.unlockedClues ?? [],
         isCompleted: Boolean(result.isCompleted),
         isArrivalValidated: Boolean(result.isArrivalValidated || result.team.finished_at),
-        gameStatus:
-          isTest && !gameSettings.is_started && gameStatus !== 'finished'
-            ? 'running'
-            : gameStatus,
+        gameStatus: resolvedGameStatus,
         gameStartedAt,
         gameSettings,
-      });
+      };
+
+      // Exclure le champ volatil net_elapsed_ms du fingerprint tant que l'arrivée n'est pas validée
+      // (la RPC le recalcule avec now() pendant la course, tandis que le client calcule le chrono live).
+      const fingerprintSource: TeamStateResponse = teamPayload.finished_at
+        ? payload
+        : {
+            ...payload,
+            team: {
+              ...teamPayload,
+              net_elapsed_ms: null,
+            },
+          };
+
+      return jsonWithEtag(req, payload, { fingerprintSource });
     }
 
     if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {

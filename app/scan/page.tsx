@@ -161,6 +161,14 @@ function captureScanGeo(): Promise<ScanGeoPayload> {
   });
 }
 
+function matchesOfflineScanTeam(
+  itemTeamId: string | null | undefined,
+  teamId: string | null
+): boolean {
+  if (!itemTeamId) return true;
+  return teamId !== null && itemTeamId === teamId;
+}
+
 function saveOfflineScan(
   token: string,
   teamId: string | null,
@@ -170,10 +178,43 @@ function saveOfflineScan(
   try {
     const raw = localStorage.getItem('rallye_offline_scans');
     const queue: OfflineScanItem[] = raw ? JSON.parse(raw) : [];
-    const existing = queue.find(
-      (item) => item.token === token && (item.teamId ?? null) === (teamId ?? null)
+    const byClientIndex = queue.findIndex(
+      (item) => Boolean(item.client_id) && item.client_id === clientId
     );
-    if (!existing) {
+    const matchIndex =
+      byClientIndex >= 0
+        ? byClientIndex
+        : queue.findIndex(
+            (item) => item.token === token && matchesOfflineScanTeam(item.teamId, teamId)
+          );
+
+    if (matchIndex >= 0) {
+      const existing = queue[matchIndex];
+      const resolvedTeamId = teamId ?? existing.teamId ?? null;
+      const resolvedClientId = existing.client_id || clientId;
+      const updated: OfflineScanItem = {
+        ...existing,
+        token,
+        client_id: resolvedClientId,
+        teamId: resolvedTeamId,
+        geo: existing.geo ?? geo,
+      };
+      const deduplicated: OfflineScanItem[] = [];
+      for (let i = 0; i < queue.length; i++) {
+        if (i === matchIndex) {
+          deduplicated.push(updated);
+          continue;
+        }
+        const item = queue[i];
+        const sameClient = Boolean(item.client_id) && item.client_id === resolvedClientId;
+        const sameTokenAndTeam =
+          item.token === token && matchesOfflineScanTeam(item.teamId, resolvedTeamId);
+        if (!sameClient && !sameTokenAndTeam) {
+          deduplicated.push(item);
+        }
+      }
+      localStorage.setItem('rallye_offline_scans', JSON.stringify(deduplicated));
+    } else {
       queue.push({
         token,
         scannedAt: new Date().toISOString(),
@@ -181,9 +222,6 @@ function saveOfflineScan(
         teamId,
         geo,
       });
-      localStorage.setItem('rallye_offline_scans', JSON.stringify(queue));
-    } else if (!existing.client_id) {
-      existing.client_id = clientId;
       localStorage.setItem('rallye_offline_scans', JSON.stringify(queue));
     }
   } catch {
@@ -197,7 +235,7 @@ function getStoredOfflineScan(token: string, teamId: string | null): OfflineScan
     if (!raw) return null;
     const queue: OfflineScanItem[] = JSON.parse(raw);
     const match = queue.find(
-      (item) => item.token === token && (!teamId || !item.teamId || item.teamId === teamId)
+      (item) => item.token === token && matchesOfflineScanTeam(item.teamId, teamId)
     );
     return match ?? null;
   } catch {
@@ -211,7 +249,7 @@ function removeOfflineScan(token: string, teamId: string | null) {
     if (!raw) return;
     const queue: OfflineScanItem[] = JSON.parse(raw);
     const filtered = queue.filter(
-      (item) => !(item.token === token && (!teamId || !item.teamId || item.teamId === teamId))
+      (item) => !(item.token === token && matchesOfflineScanTeam(item.teamId, teamId))
     );
     localStorage.setItem('rallye_offline_scans', JSON.stringify(filtered));
   } catch {
@@ -230,6 +268,9 @@ function ScanProcessor() {
     'validating' | 'auth_required' | 'success' | 'already_validated' | 'error' | 'offline'
   >('validating');
   const [errorKind, setErrorKind] = useState<'generic' | 'waiting' | 'finished'>('generic');
+  const [conflictKind, setConflictKind] = useState<
+    'already_validated' | 'course_completed' | 'arrival_validated'
+  >('already_validated');
   const [message, setMessage] = useState('Vérification de la balise en cours…');
   const [result, setResult] = useState<ScanSuccessData | null>(null);
 
@@ -304,19 +345,40 @@ function ScanProcessor() {
     const geo = await geoPromise;
 
     try {
-      const res = await fetch('/api/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token,
-          geo,
-          client_id: clientId,
-          ...(preservedScannedAt ? { scannedAt: preservedScannedAt } : {}),
-        }),
-        signal: AbortSignal.timeout(8000),
-      });
+      let res!: Response;
+      let data: Record<string, unknown> = {};
 
-      const data = await res.json().catch(() => ({} as Record<string, unknown>));
+      for (let attempt = 0; attempt < 2; attempt++) {
+        res = await fetch('/api/scan', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token,
+            geo,
+            client_id: clientId,
+            ...(preservedScannedAt ? { scannedAt: preservedScannedAt } : {}),
+          }),
+          signal: AbortSignal.timeout(8000),
+        });
+
+        data = await res.json().catch(() => ({} as Record<string, unknown>));
+
+        if (res.status === 429 && attempt === 0) {
+          saveOfflineScan(token, activeTeamId, clientId, geo);
+          const retryAfterRaw = Number.parseInt(res.headers.get('Retry-After') || '3', 10);
+          const retryAfterSec = Number.isFinite(retryAfterRaw)
+            ? Math.min(10, Math.max(1, retryAfterRaw))
+            : 3;
+          setStatus('validating');
+          setMessage(
+            `Scans rapprochés — nouvelle tentative automatique dans ${retryAfterSec} s…`
+          );
+          await new Promise((resolve) => setTimeout(resolve, retryAfterSec * 1000));
+          setMessage('Validation de la balise…');
+          continue;
+        }
+        break;
+      }
 
       if (res.status === 401 && data.requireAuth) {
         setStatus('auth_required');
@@ -328,17 +390,40 @@ function ScanProcessor() {
       }
 
       if (!res.ok) {
+        if (res.status === 429) {
+          saveOfflineScan(token, activeTeamId, clientId, geo);
+          setErrorKind('generic');
+          setStatus('error');
+          setMessage(
+            (typeof data.error === 'string' && data.error) ||
+              'Scans trop rapprochés. Patiente quelques secondes puis réessaie.'
+          );
+          return;
+        }
+
         if (DEFINITIVE_SCAN_ERROR_STATUSES.has(res.status)) {
           removeOfflineScan(token, activeTeamId);
           clientIdByTokenRef.current.delete(token);
-          const errMsg =
-            (typeof data.error === 'string' && data.error) || 'Validation refusée.';
+          const serverError =
+            typeof data.error === 'string' ? data.error.trim() : '';
           if (res.status === 409) {
             setErrorKind('generic');
+            if (/arriv[ée]e\s+d[ée]j[àa]/i.test(serverError)) {
+              setConflictKind('arrival_validated');
+            } else if (
+              /toutes\s+vos\s+balises|parcours.*termin[ée]|balise\s+arriv[ée]e|f[ûu]t/i.test(
+                serverError
+              )
+            ) {
+              setConflictKind('course_completed');
+            } else {
+              setConflictKind('already_validated');
+            }
             setStatus('already_validated');
-            setMessage(errMsg || 'Balise déjà validée par ton équipe !');
+            setMessage(serverError || 'Balise déjà validée par ton équipe !');
             return;
           }
+          const errMsg = serverError || 'Validation refusée.';
           if (res.status === 423) {
             setErrorKind(errMsg.includes('terminé') ? 'finished' : 'waiting');
           } else {
@@ -439,7 +524,7 @@ function ScanProcessor() {
             <div className="animate-scan-pop w-16 h-16 mx-auto rounded-sm bg-[#FF3B00] text-white flex items-center justify-center swallowtail-bottom pb-2">
               <TrophyIcon size={32} />
             </div>
-            <p className="text-xs font-mono font-bold uppercase tracking-[0.2em] text-[#FF3B00]">
+            <p className="text-xs font-mono font-bold uppercase tracking-[0.2em] text-[#FF6A3D]">
               ARRIVÉE VALIDÉE
             </p>
             <h1 className="text-2xl font-black tracking-tight text-white">Fût trouvé !</h1>
@@ -480,7 +565,13 @@ function ScanProcessor() {
                 )}
                 {status === 'already_validated' && (
                   <div className="w-14 h-14 rounded-sm bg-[#0E0E0E] text-emerald-400 flex items-center justify-center">
-                    <CheckIcon size={28} strokeWidth={2.5} />
+                    {conflictKind === 'arrival_validated' ? (
+                      <TrophyIcon size={26} />
+                    ) : conflictKind === 'course_completed' ? (
+                      <FlagIcon size={26} className="text-[#FF3B00]" />
+                    ) : (
+                      <CheckIcon size={28} strokeWidth={2.5} />
+                    )}
                   </div>
                 )}
                 {status === 'offline' && (
@@ -511,14 +602,19 @@ function ScanProcessor() {
 
               <div className="space-y-1.5">
                 {status === 'offline' && (
-                  <p className="text-[11px] font-mono font-bold uppercase tracking-widest text-[#FF3B00]">
+                  <p className="text-[11px] font-mono font-bold uppercase tracking-widest text-[#C42900]">
                     ZONE BLANCHE • FILE LOCALE
                   </p>
                 )}
                 <h1 className="text-xl font-black text-[#0E0E0E] tracking-tight">
                   {status === 'validating' && 'Validation en cours'}
                   {status === 'auth_required' && 'Connexion requise'}
-                  {status === 'already_validated' && 'Balise déjà validée'}
+                  {status === 'already_validated' &&
+                    (conflictKind === 'arrival_validated'
+                      ? 'Arrivée déjà validée'
+                      : conflictKind === 'course_completed'
+                        ? 'Parcours déjà complet'
+                        : 'Balise déjà validée')}
                   {status === 'offline' && 'Scan enregistré hors-ligne'}
                   {status === 'error' &&
                     (errorKind === 'waiting'
@@ -528,7 +624,7 @@ function ScanProcessor() {
                         : 'Scan refusé')}
                 </h1>
 
-                <p className="text-[#6B6A66] text-sm font-medium tabular-nums leading-relaxed">
+                <p className="text-[#4A4945] text-sm font-medium tabular-nums leading-relaxed">
                   {message}
                 </p>
               </div>
@@ -543,7 +639,7 @@ function ScanProcessor() {
                 <div className="grid grid-cols-2 gap-2.5 font-mono">
                   <div className="bg-[#171717] border border-white/15 p-3 rounded-sm">
                     <p className="text-[10px] uppercase text-white/60">ARRIVÉE</p>
-                    <p className="text-base font-black text-[#FF3B00] mt-0.5 tabular-nums">
+                    <p className="text-base font-black text-[#FF6A3D] mt-0.5 tabular-nums">
                       {result.finishedAt ? formatTimeShortFR(result.finishedAt) : 'Validée'}
                     </p>
                   </div>
@@ -560,7 +656,7 @@ function ScanProcessor() {
                   {result.clue ? (
                     <div className="animate-ticket-reveal bg-[#FFF1EC] border-2 border-[#FF3B00] rounded-sm p-4 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 font-mono">
-                        <p className="text-xs uppercase tracking-wider text-[#FF3B00] font-black flex items-center gap-1.5 tabular-nums">
+                        <p className="text-xs uppercase tracking-wider text-[#C42900] font-black flex items-center gap-1.5 tabular-nums">
                           <TicketIcon size={14} />
                           INDICE #{String(result.stepNumber).padStart(2, '0')} DÉBLOQUÉ
                         </p>
@@ -582,7 +678,7 @@ function ScanProcessor() {
 
                   {result.isCompleted ? (
                     <div className="bg-[#0E0E0E] text-white rounded-sm p-4 space-y-1">
-                      <p className="text-xs font-mono uppercase tracking-wider text-[#FF3B00] font-black flex items-center gap-1.5">
+                      <p className="text-xs font-mono uppercase tracking-wider text-[#FF6A3D] font-black flex items-center gap-1.5">
                         <FlagIcon size={14} />
                         PARCOURS COMPLET
                       </p>
@@ -611,11 +707,11 @@ function ScanProcessor() {
           )}
 
           <div className="space-y-2.5">
-            {status === 'offline' && (
+            {(status === 'offline' || (status === 'error' && errorKind === 'generic')) && (
               <button
                 type="button"
                 onClick={() => void submitScan()}
-                className="w-full min-h-[48px] px-4 bg-[#FF3B00] hover:bg-[#D93200] text-white rounded-sm font-black text-xs uppercase tracking-wider transition flex items-center justify-center gap-2"
+                className="w-full min-h-[48px] px-4 bg-[#C42900] hover:bg-[#A62200] text-white rounded-sm font-black text-xs uppercase tracking-wider transition flex items-center justify-center gap-2"
               >
                 <RefreshIcon size={16} />
                 Réessayer maintenant
@@ -626,7 +722,7 @@ function ScanProcessor() {
               <button
                 type="button"
                 onClick={handleGoToLogin}
-                className="w-full min-h-[52px] px-4 bg-[#FF3B00] hover:bg-[#D93200] text-white rounded-sm font-black text-sm uppercase tracking-wider transition active:scale-[0.99]"
+                className="w-full min-h-[52px] px-4 bg-[#C42900] hover:bg-[#A62200] text-white rounded-sm font-black text-sm uppercase tracking-wider transition active:scale-[0.99]"
               >
                 Se connecter / Créer une équipe
               </button>
@@ -636,8 +732,8 @@ function ScanProcessor() {
                 onClick={() => window.location.replace('/')}
                 className={`w-full min-h-[52px] px-4 rounded-sm font-black text-sm uppercase tracking-wider transition active:scale-[0.99] flex items-center justify-center gap-2 ${
                   isArrivalSuccess
-                    ? 'bg-[#FF3B00] hover:bg-[#D93200] text-white'
-                    : 'bg-[#0E0E0E] hover:bg-[#FF3B00] text-white'
+                    ? 'bg-[#C42900] hover:bg-[#A62200] text-white'
+                    : 'bg-[#0E0E0E] hover:bg-[#C42900] text-white'
                 }`}
               >
                 <MapPinIcon size={18} />

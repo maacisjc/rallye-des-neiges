@@ -1688,7 +1688,7 @@ export default function AdminPage() {
                 type="button"
                 onClick={() => setAutoRefresh((v) => !v)}
                 aria-label={autoRefresh ? 'Mettre en pause le suivi' : 'Reprendre le suivi'}
-                className={`hidden sm:flex min-h-[40px] px-2.5 rounded-md text-[11px] font-bold border transition items-center gap-1.5 ${
+                className={`hidden sm:flex min-h-[44px] px-2.5 rounded-md text-[11px] font-bold border transition items-center gap-1.5 ${
                   autoRefresh
                     ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35'
                     : 'bg-[#1E2026] text-neutral-400 border-white/10'
@@ -1706,7 +1706,7 @@ export default function AdminPage() {
                 disabled={refreshing}
                 onClick={() => void fetchAdminData()}
                 aria-label="Rafraîchir les données"
-                className="min-h-[40px] min-w-[40px] px-2.5 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 disabled:opacity-60 rounded-md flex items-center justify-center text-neutral-200 transition"
+                className="min-h-[44px] min-w-[44px] px-2.5 bg-[#1E2026] hover:bg-[#272A32] border border-white/10 disabled:opacity-60 rounded-md flex items-center justify-center text-neutral-200 transition"
               >
                 <RefreshIcon size={16} className={refreshing ? 'animate-spin' : ''} />
               </button>
@@ -1715,7 +1715,7 @@ export default function AdminPage() {
                 onClick={() => void handleAdminLogout()}
                 aria-label="Quitter l'admin"
                 title="Quitter"
-                className="min-h-[40px] min-w-[40px] px-2.5 bg-[#1E2026] hover:bg-red-500/20 border border-white/10 text-neutral-400 hover:text-red-300 rounded-md flex items-center justify-center transition"
+                className="min-h-[44px] min-w-[44px] px-2.5 bg-[#1E2026] hover:bg-red-500/20 border border-white/10 text-neutral-400 hover:text-red-300 rounded-md flex items-center justify-center transition"
               >
                 <LogOutIcon size={16} />
               </button>
@@ -1731,7 +1731,7 @@ export default function AdminPage() {
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`relative min-h-[42px] px-1 sm:px-2 rounded-md text-[11px] sm:text-xs font-bold border transition flex items-center justify-center gap-1 whitespace-nowrap ${
+                  className={`relative min-h-[44px] px-1 sm:px-2 rounded-md text-[11px] sm:text-xs font-bold border transition flex items-center justify-center gap-1 whitespace-nowrap ${
                     isActive
                       ? 'bg-[#FF3B00] text-white border-[#FF3B00]'
                       : 'bg-[#111214] text-neutral-400 border-white/[0.08] hover:text-white hover:border-white/20'
@@ -2074,7 +2074,7 @@ export default function AdminPage() {
                         plannedStartDirtyRef.current = true;
                         setPlannedStartInput(e.target.value);
                       }}
-                      className="flex-1 min-w-0 min-h-[42px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs text-white outline-none focus:border-[#FF3B00]"
+                      className="flex-1 min-w-0 min-h-[44px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs text-white outline-none focus:border-[#FF3B00]"
                     />
                     <button
                       type="button"
@@ -2093,7 +2093,7 @@ export default function AdminPage() {
                         );
                       }}
                       aria-label="Enregistrer heure de départ"
-                      className="min-h-[42px] px-3 rounded-lg bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-60 text-xs font-bold shrink-0"
+                      className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-60 text-xs font-bold shrink-0 inline-flex items-center justify-center"
                     >
                       <SaveIcon size={14} />
                     </button>
@@ -2116,7 +2116,7 @@ export default function AdminPage() {
                         plannedEndDirtyRef.current = true;
                         setPlannedEndInput(e.target.value);
                       }}
-                      className="flex-1 min-w-0 min-h-[42px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs text-white outline-none focus:border-[#FF3B00]"
+                      className="flex-1 min-w-0 min-h-[44px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-xs text-white outline-none focus:border-[#FF3B00]"
                     />
                     <button
                       type="button"
@@ -2135,7 +2135,7 @@ export default function AdminPage() {
                         );
                       }}
                       aria-label="Enregistrer heure de fin"
-                      className="min-h-[42px] px-3 rounded-lg bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-60 text-xs font-bold shrink-0"
+                      className="min-h-[44px] min-w-[44px] px-3 rounded-lg bg-[#FF3B00] hover:bg-[#D93200] disabled:opacity-60 text-xs font-bold shrink-0 inline-flex items-center justify-center"
                     >
                       <SaveIcon size={14} />
                     </button>
@@ -2166,7 +2166,7 @@ export default function AdminPage() {
                       gpsPenaltyDirtyRef.current = true;
                       setGpsPenaltyInput(e.target.value);
                     }}
-                    className="w-20 min-h-[40px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-sm font-mono text-white text-center outline-none focus:border-[#FF3B00]"
+                    className="w-20 min-h-[44px] px-2.5 rounded-lg bg-[#181A1F] border border-white/[0.08] text-sm font-mono text-white text-center outline-none focus:border-[#FF3B00]"
                   />
                   <button
                     type="button"
@@ -2182,7 +2182,7 @@ export default function AdminPage() {
                         `Pénalité GPS par défaut réglée à +${mins} min.`
                       );
                     }}
-                    className="min-h-[40px] px-3 rounded-lg bg-[#23252C] hover:bg-[#2F323B] text-xs font-bold"
+                    className="min-h-[44px] px-3 rounded-lg bg-[#23252C] hover:bg-[#2F323B] text-xs font-bold"
                   >
                     Enregistrer
                   </button>
@@ -2368,7 +2368,7 @@ export default function AdminPage() {
                 <button
                   type="button"
                   onClick={() => setActiveTab('teams')}
-                  className="min-h-[44px] px-3 text-xs font-semibold text-[#FF7A52] hover:text-[#FF7A52] shrink-0"
+                  className="min-h-[44px] px-3 text-xs font-semibold text-[#FF7A52] hover:text-[#FFA082] hover:underline shrink-0"
                 >
                   Gérer
                 </button>
@@ -2378,7 +2378,7 @@ export default function AdminPage() {
                   Aucune équipe du jeu inscrite pour le moment.
                 </p>
               ) : (
-                <div className="bg-[#111214] border border-white/[0.08] rounded-xl divide-y divide-white/[0.07]/80 overflow-hidden">
+                <div className="bg-[#111214] border border-white/[0.08] rounded-xl divide-y divide-white/[0.07] overflow-hidden">
                   {gameTeams.map((t, idx) => {
                     const total = Array.isArray(t.beacon_order) ? t.beacon_order.length : 0;
                     const arrived = Boolean(t.finished_at);
@@ -2607,7 +2607,7 @@ export default function AdminPage() {
                       <button
                         type="button"
                         onClick={() => void handleCopyNfcUrl(arrivalBeacon)}
-                        className="min-h-[40px] px-2.5 bg-[#23252C] hover:bg-[#2F323B] rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                        className="min-h-[44px] px-2.5 bg-[#23252C] hover:bg-[#2F323B] rounded-lg text-xs font-semibold inline-flex items-center gap-1"
                       >
                         {copiedId === arrivalBeacon.id ? (
                           <>
@@ -2622,14 +2622,14 @@ export default function AdminPage() {
                       <button
                         type="button"
                         onClick={() => handleCalibrateBeaconGps(arrivalBeacon)}
-                        className="min-h-[40px] px-2.5 bg-[#FF3B00]/15 hover:bg-[#FF3B00]/25 border border-[#FF3B00]/40 text-[#FF9E80] rounded-lg text-xs font-semibold inline-flex items-center gap-1"
+                        className="min-h-[44px] px-2.5 bg-[#FF3B00]/15 hover:bg-[#FF3B00]/25 border border-[#FF3B00]/40 text-[#FF9E80] rounded-lg text-xs font-semibold inline-flex items-center gap-1"
                       >
                         <LocateIcon size={13} /> Calibrer GPS
                       </button>
                       <button
                         type="button"
                         onClick={() => setQrBeacon(arrivalBeacon)}
-                        className="min-h-[40px] px-3 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                        className="min-h-[44px] px-3 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
                       >
                         <QrCodeIcon size={13} /> QR
                       </button>
@@ -2637,7 +2637,7 @@ export default function AdminPage() {
                         type="button"
                         onClick={() => void handleDeleteBeacon(arrivalBeacon)}
                         aria-label="Supprimer la balise Arrivée"
-                        className="min-h-[40px] min-w-[40px] bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 rounded-lg flex items-center justify-center"
+                        className="min-h-[44px] min-w-[44px] bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-300 rounded-lg flex items-center justify-center"
                       >
                         <TrashIcon size={14} />
                       </button>
@@ -2866,7 +2866,7 @@ export default function AdminPage() {
                             onClick={() => void handleReorderBeacon(b.id, 'up')}
                             aria-label="Monter dans la boucle"
                             title="Monter dans la boucle"
-                            className="min-h-[40px] min-w-[36px] bg-[#181A1F] hover:bg-[#23252C] border border-white/[0.08] disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
+                            className="min-h-[44px] min-w-[44px] bg-[#181A1F] hover:bg-[#23252C] border border-white/[0.08] disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
                           >
                             <ChevronUpIcon size={14} />
                           </button>
@@ -2878,7 +2878,7 @@ export default function AdminPage() {
                             onClick={() => void handleReorderBeacon(b.id, 'down')}
                             aria-label="Descendre dans la boucle"
                             title="Descendre dans la boucle"
-                            className="min-h-[40px] min-w-[36px] bg-[#181A1F] hover:bg-[#23252C] border border-white/[0.08] disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
+                            className="min-h-[44px] min-w-[44px] bg-[#181A1F] hover:bg-[#23252C] border border-white/[0.08] disabled:opacity-25 rounded-lg flex items-center justify-center text-slate-300"
                           >
                             <ChevronDownIcon size={14} />
                           </button>
@@ -2897,7 +2897,7 @@ export default function AdminPage() {
                                   ? '4 points de départ déjà sélectionnés'
                                   : 'Définir comme point de départ de secteur'
                             }
-                            className={`min-h-[40px] px-2 rounded-lg text-xs font-bold border inline-flex items-center gap-1 transition disabled:opacity-35 ${
+                            className={`min-h-[44px] px-2.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1 transition disabled:opacity-35 ${
                               b.is_start_point
                                 ? 'bg-sky-600 text-white border-sky-400'
                                 : 'bg-[#181A1F] hover:bg-[#23252C] text-slate-300 border-white/[0.12]'
@@ -2919,7 +2919,7 @@ export default function AdminPage() {
                                 ? 'Centrer cette balise sur la carte'
                                 : 'Placer cette balise sur la carte'
                             }
-                            className={`min-h-[40px] px-2 rounded-lg text-xs font-semibold border inline-flex items-center gap-1 transition ${
+                            className={`min-h-[44px] min-w-[44px] px-2 rounded-lg text-xs font-semibold border inline-flex items-center justify-center gap-1 transition ${
                               isMovingThis
                                 ? 'bg-[#FF3B00] text-white border-[#FF3B00]'
                                 : zone.hasCoords
@@ -2933,7 +2933,7 @@ export default function AdminPage() {
                           <button
                             type="button"
                             onClick={() => setQrBeacon(b)}
-                            className="min-h-[40px] px-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
+                            className="min-h-[44px] px-2.5 bg-indigo-600 hover:bg-indigo-500 rounded-lg text-xs font-bold inline-flex items-center gap-1"
                           >
                             <QrCodeIcon size={14} /> QR
                           </button>
@@ -2941,7 +2941,7 @@ export default function AdminPage() {
                       </div>
 
                       {isExpanded && (
-                        <div className="px-3.5 pb-4 pt-3 border-t border-white/[0.08]/80 space-y-3">
+                        <div className="px-3.5 pb-4 pt-3 border-t border-white/[0.08] space-y-3">
                           <div className="flex flex-wrap items-center gap-2">
                             <button
                               type="button"
@@ -3060,7 +3060,7 @@ export default function AdminPage() {
                             </button>
                           </div>
 
-                          <div className="pt-3 mt-2 border-t border-white/[0.08]/80 flex items-center justify-between gap-2">
+                          <div className="pt-3 mt-2 border-t border-white/[0.08] flex items-center justify-between gap-2">
                             {isGpsDirty ? (
                               <button
                                 type="button"
@@ -3370,7 +3370,7 @@ export default function AdminPage() {
                         : 'Double sens désactivé (sens horaire uniquement).'
                     );
                   }}
-                  className={`min-h-[40px] px-3.5 rounded-xl text-xs font-bold border transition disabled:opacity-50 ${
+                  className={`min-h-[44px] px-3.5 rounded-xl text-xs font-bold border transition disabled:opacity-50 ${
                     gameSettings.allow_reverse !== false
                       ? 'bg-emerald-600/20 border-emerald-500/50 text-emerald-200 hover:bg-emerald-600/30'
                       : 'bg-[#23252C] border-white/[0.12] text-slate-300 hover:bg-[#2F323B]'

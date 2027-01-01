@@ -1,11 +1,18 @@
 'use client';
 
+import { useEffect } from 'react';
+
 export default function GlobalErrorBoundary({
+  error,
   reset,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  useEffect(() => {
+    console.error('[AppErrorBoundary]', error);
+  }, [error]);
+
   return (
     <div className="min-h-dvh bg-alpine-topo text-[#0E0E0E] flex items-center justify-center p-4">
       <div className="max-w-md w-full bg-white border-2 border-[#0E0E0E] rounded-sm overflow-hidden shadow-[4px_4px_0px_#0E0E0E] text-center">

@@ -214,6 +214,10 @@ function createSeededMockDb(): MockTables {
     token: 'aaaa1111-1111-4111-8111-111111111101',
     latitude: 44.9582,
     longitude: 6.8031,
+    altitude: null,
+    loop_order: 1,
+    is_start_point: true,
+    is_arrival: false,
     created_at: ts(-40000),
   };
   const b2: BeaconRow = {
@@ -222,6 +226,10 @@ function createSeededMockDb(): MockTables {
     token: 'aaaa1111-1111-4111-8111-111111111102',
     latitude: 44.9615,
     longitude: 6.8085,
+    altitude: null,
+    loop_order: 2,
+    is_start_point: false,
+    is_arrival: false,
     created_at: ts(-30000),
   };
   const b3: BeaconRow = {
@@ -230,6 +238,10 @@ function createSeededMockDb(): MockTables {
     token: 'aaaa1111-1111-4111-8111-111111111103',
     latitude: 44.9554,
     longitude: 6.8062,
+    altitude: null,
+    loop_order: 3,
+    is_start_point: false,
+    is_arrival: false,
     created_at: ts(-20000),
   };
   const b4: BeaconRow = {
@@ -238,6 +250,10 @@ function createSeededMockDb(): MockTables {
     token: 'aaaa1111-1111-4111-8111-111111111104',
     latitude: 44.9598,
     longitude: 6.7988,
+    altitude: null,
+    loop_order: 4,
+    is_start_point: false,
+    is_arrival: false,
     created_at: ts(-10000),
   };
 
@@ -250,24 +266,28 @@ function createSeededMockDb(): MockTables {
         id: '33333333-3333-4333-8333-333333333301',
         step_number: 1,
         content: 'Premier indice : le fût est caché près d’un chalet en bois face aux pistes.',
+        category: 'detail',
         created_at: ts(-40000),
       },
       {
         id: '33333333-3333-4333-8333-333333333302',
         step_number: 2,
         content: 'Deuxième indice : regarde du côté de la terrasse ensoleillée du bas de station.',
+        category: 'detail',
         created_at: ts(-30000),
       },
       {
         id: '33333333-3333-4333-8333-333333333303',
         step_number: 3,
         content: 'Troisième indice : le mot de passe du barman commence par "San...".',
+        category: 'detail',
         created_at: ts(-20000),
       },
       {
         id: '33333333-3333-4333-8333-333333333304',
         step_number: 4,
         content: 'Indice final : rejoignez le QG CSE sous l’arche d’arrivée !',
+        category: 'zone',
         created_at: ts(-10000),
       },
     ],
@@ -279,6 +299,7 @@ function createSeededMockDb(): MockTables {
         current_step: 1,
         beacon_order: [b1.id, b2.id, b3.id, b4.id],
         is_test: false,
+        finished_at: null,
         created_at: ts(-50000),
       },
     ],
@@ -384,7 +405,28 @@ class MockQueryBuilder implements PromiseLike<QueryResult> {
   }
 
   eq(column: string, value: unknown): this {
-    this.filters.push((row) => row[column] === value);
+    this.filters.push((row) => {
+      const current = row[column];
+      if (Array.isArray(current)) {
+        if (value === '{}') return current.length === 0;
+        if (Array.isArray(value)) {
+          return (
+            current.length === value.length &&
+            current.every((item, idx) => item === value[idx])
+          );
+        }
+      }
+      return current === value;
+    });
+    return this;
+  }
+
+  is(column: string, value: null | boolean): this {
+    this.filters.push((row) => {
+      const current = row[column];
+      if (value === null) return current === null || current === undefined;
+      return current === value;
+    });
     return this;
   }
 
@@ -444,11 +486,14 @@ class MockQueryBuilder implements PromiseLike<QueryResult> {
             created_at: nowIso,
             ...structuredClone(item),
           };
-          if (this.table === 'teams' && newRow.is_test === undefined) {
-            newRow.is_test = false;
+          if (this.table === 'teams') {
+            if (newRow.is_test === undefined) newRow.is_test = false;
+            if (newRow.finished_at === undefined) newRow.finished_at = null;
           }
-          if (this.table === 'beacons' && !newRow.token) {
-            newRow.token = randomUUID();
+          if (this.table === 'beacons') {
+            if (!newRow.token) newRow.token = randomUUID();
+            if (newRow.is_arrival === undefined) newRow.is_arrival = false;
+            if (newRow.is_start_point === undefined) newRow.is_start_point = false;
           }
           if (this.table === 'scans') {
             if (newRow.validated_by_admin === undefined) newRow.validated_by_admin = false;
@@ -687,7 +732,12 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
   if (fnName === 'validate_beacon_scan') {
     const teamId = String(params.p_team_id || '');
     const token = String(params.p_token || '');
-    const scannedAt = String(params.p_scanned_at || new Date().toISOString());
+    const nowDate = new Date();
+    const nowIso = nowDate.toISOString();
+    const scannedAtRaw =
+      typeof params.p_scanned_at === 'string' && params.p_scanned_at
+        ? params.p_scanned_at
+        : nowIso;
     const scanLat =
       typeof params.p_scan_lat === 'number' && !Number.isNaN(params.p_scan_lat)
         ? params.p_scan_lat
@@ -722,11 +772,31 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
         (s) => s.team_id === team.id && s.client_id === clientId
       );
       if (existingScan) {
-        const existingStep = existingScan.step_number ?? 0;
         const existingBeacon = existingScan.beacon_id
           ? db.beacons.find((b) => b.id === existingScan.beacon_id)
           : null;
-        const existingClue = db.clues.find((c) => c.step_number === existingStep)?.content ?? null;
+        if (existingScan.is_arrival_scan) {
+          return Promise.resolve({
+            data: {
+              status: 200,
+              success: true,
+              idempotent: true,
+              isArrival: true,
+              stepNumber: team.current_step,
+              totalSteps: orderLen,
+              beaconName: existingBeacon?.name ?? 'Arrivée — Fût',
+              clue: null,
+              clueCategory: null,
+              nextBeacon: null,
+              finishedAt: existingScan.scanned_at,
+              isCompleted: true,
+            },
+            error: null,
+          });
+        }
+
+        const existingStep = existingScan.step_number ?? 0;
+        const existingClueRow = db.clues.find((c) => c.step_number === existingStep);
         const nextRow =
           existingStep > 0 && existingStep < orderLen
             ? db.beacons.find((b) => b.id === team.beacon_order[existingStep]) ?? null
@@ -736,18 +806,22 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
             status: 200,
             success: true,
             idempotent: true,
+            isArrival: false,
             stepNumber: existingStep,
             totalSteps: orderLen,
             beaconName: existingBeacon?.name ?? 'Balise',
-            clue: existingClue,
+            clue: existingClueRow?.content ?? null,
+            clueCategory: existingClueRow?.category ?? 'detail',
             nextBeacon: nextRow
               ? {
                   id: nextRow.id,
                   name: nextRow.name,
                   latitude: nextRow.latitude,
                   longitude: nextRow.longitude,
+                  altitude: nextRow.altitude ?? null,
                 }
               : null,
+            finishedAt: team.finished_at ?? null,
             isCompleted: existingStep >= orderLen,
           },
           error: null,
@@ -755,19 +829,21 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       }
     }
 
+    const nowMs = nowDate.getTime();
     const settings = db.game_settings[0];
     const state = db.game_state[0];
     const isStarted = Boolean(settings?.is_started);
+    const isFrozen = Boolean(state?.is_frozen);
     const isTest = Boolean(team.is_test);
-    if (!isStarted && !isTest) {
-      return Promise.resolve({
-        data: { status: 423, error: "Le rallye n'a pas encore commencé." },
-        error: null,
-      });
-    }
     if (state?.status === 'finished' && !isTest) {
       return Promise.resolve({
         data: { status: 423, error: 'Le rallye est terminé.' },
+        error: null,
+      });
+    }
+    if ((!isStarted || isFrozen) && !isTest) {
+      return Promise.resolve({
+        data: { status: 423, error: "Le rallye n'a pas encore commencé." },
         error: null,
       });
     }
@@ -780,6 +856,16 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       });
     }
 
+    if (team.finished_at) {
+      return Promise.resolve({
+        data: {
+          status: 409,
+          error: 'Arrivée déjà validée ! Votre chrono est arrêté.',
+        },
+        error: null,
+      });
+    }
+
     if (orderLen === 0) {
       return Promise.resolve({
         data: { status: 400, error: "Aucun parcours n'a encore été généré pour ton équipe." },
@@ -787,25 +873,50 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       });
     }
 
-    if (team.current_step >= orderLen) {
-      return Promise.resolve({
-        data: {
-          status: 409,
-          error: 'Parcours déjà terminé ! Toutes vos balises ont été validées.',
-        },
-        error: null,
-      });
+    if (!beacon.is_arrival) {
+      if (team.current_step >= orderLen) {
+        return Promise.resolve({
+          data: {
+            status: 409,
+            error:
+              'Toutes vos balises de parcours sont validées ! Utilisez vos indices pour trouver la balise Arrivée (le Fût).',
+          },
+          error: null,
+        });
+      }
+
+      const expectedId = team.beacon_order[team.current_step];
+      if (beacon.id !== expectedId) {
+        const alreadyValidated = team.beacon_order.slice(0, team.current_step).includes(beacon.id);
+        return Promise.resolve({
+          data: {
+            status: alreadyValidated ? 409 : 403,
+            error: alreadyValidated
+              ? 'Balise déjà validée ! Cherche ta prochaine balise sur la carte.'
+              : 'Mauvaise balise ! Cette balise ne correspond pas à votre objectif actuel.',
+          },
+          error: null,
+        });
+      }
     }
 
-    const expectedId = team.beacon_order[team.current_step];
-    if (beacon.id !== expectedId) {
-      const alreadyValidated = team.beacon_order.slice(0, team.current_step).includes(beacon.id);
+    // Rate-limit côté DB par équipe (3 s entre deux scans non-admin, après idempotence et contrôles d'état)
+    let latestRecentMs = 0;
+    for (const s of db.scans) {
+      if (s.team_id !== team.id || s.validated_by_admin) continue;
+      const srvMs = new Date(s.server_received_at ?? s.scanned_at).getTime();
+      if (Number.isFinite(srvMs) && nowMs - srvMs < 3000 && srvMs > latestRecentMs) {
+        latestRecentMs = srvMs;
+      }
+    }
+    if (latestRecentMs > 0) {
+      const retryAfterSec = Math.max(1, Math.ceil((3000 - (nowMs - latestRecentMs)) / 1000));
       return Promise.resolve({
         data: {
-          status: alreadyValidated ? 409 : 403,
-          error: alreadyValidated
-            ? 'Balise déjà validée ! Cherche ta prochaine balise sur la carte.'
-            : 'Mauvaise balise ! Cette balise ne correspond pas à votre objectif actuel.',
+          status: 429,
+          code: 'rate_limited',
+          retryAfterSec,
+          error: 'Scans trop rapprochés. Patiente quelques secondes avant de réessayer.',
         },
         error: null,
       });
@@ -820,6 +931,76 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       gpsStatus,
     });
 
+    const parsedScannedMs = new Date(scannedAtRaw).getTime();
+    let effectiveScannedAt =
+      Number.isFinite(parsedScannedMs) && parsedScannedMs <= nowMs + 15_000
+        ? new Date(parsedScannedMs).toISOString()
+        : nowIso;
+    let gpsAlert = geoEval.gpsAlert;
+    let gpsAlertReason = geoEval.gpsAlertReason;
+    if (!Number.isFinite(parsedScannedMs) || parsedScannedMs > nowMs + 15_000) {
+      effectiveScannedAt = nowIso;
+      gpsAlert = true;
+      gpsAlertReason = gpsAlertReason
+        ? `${gpsAlertReason} • Horodatage client hors bornes`
+        : 'Horodatage client hors bornes (remplacé par heure serveur)';
+    }
+
+    // Cas spécial : balise Arrivée (Fût), scannable à tout moment du parcours (anticipée ou normale)
+    if (beacon.is_arrival) {
+      const alreadyArrived = db.scans.some((s) => s.team_id === team.id && s.is_arrival_scan);
+      if (alreadyArrived) {
+        return Promise.resolve({
+          data: {
+            status: 409,
+            error: 'Arrivée déjà validée ! Votre chrono est arrêté.',
+          },
+          error: null,
+        });
+      }
+
+      db.scans.push({
+        id: randomUUID(),
+        team_id: team.id,
+        beacon_id: beacon.id,
+        step_number: null,
+        is_arrival_scan: true,
+        validated_by_admin: false,
+        admin_note: null,
+        scanned_at: effectiveScannedAt,
+        server_received_at: nowIso,
+        client_id: clientId,
+        scan_latitude: scanLat,
+        scan_longitude: scanLng,
+        scan_accuracy: scanAccuracy,
+        distance_meters: geoEval.distanceMeters,
+        gps_alert: gpsAlert,
+        gps_alert_reason: gpsAlertReason,
+      });
+
+      team.finished_at = effectiveScannedAt;
+
+      return Promise.resolve({
+        data: {
+          status: 200,
+          success: true,
+          idempotent: false,
+          isArrival: true,
+          stepNumber: team.current_step,
+          totalSteps: orderLen,
+          beaconName: beacon.name,
+          clue: null,
+          clueCategory: null,
+          nextBeacon: null,
+          finishedAt: effectiveScannedAt,
+          isCompleted: true,
+        },
+        error: null,
+      });
+    }
+
+    // Ordre déjà validé avant le rate-limit DB ci-dessus
+
     const nextStep = team.current_step + 1;
     team.current_step = nextStep;
     db.scans.push({
@@ -827,20 +1008,21 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       team_id: team.id,
       beacon_id: beacon.id,
       step_number: nextStep,
+      is_arrival_scan: false,
       validated_by_admin: false,
       admin_note: null,
-      scanned_at: scannedAt,
-      server_received_at: new Date().toISOString(),
+      scanned_at: effectiveScannedAt,
+      server_received_at: nowIso,
       client_id: clientId,
       scan_latitude: scanLat,
       scan_longitude: scanLng,
       scan_accuracy: scanAccuracy,
       distance_meters: geoEval.distanceMeters,
-      gps_alert: geoEval.gpsAlert,
-      gps_alert_reason: geoEval.gpsAlertReason,
+      gps_alert: gpsAlert,
+      gps_alert_reason: gpsAlertReason,
     });
 
-    const clue = db.clues.find((c) => c.step_number === nextStep)?.content ?? null;
+    const clueRow = db.clues.find((c) => c.step_number === nextStep);
     const nextBeaconRow =
       nextStep < orderLen
         ? db.beacons.find((b) => b.id === team.beacon_order[nextStep]) ?? null
@@ -850,19 +1032,105 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
       data: {
         status: 200,
         success: true,
+        idempotent: false,
+        isArrival: false,
         stepNumber: nextStep,
         totalSteps: orderLen,
         beaconName: beacon.name,
-        clue,
+        clue: clueRow?.content ?? null,
+        clueCategory: clueRow?.category ?? null,
         nextBeacon: nextBeaconRow
           ? {
               id: nextBeaconRow.id,
               name: nextBeaconRow.name,
               latitude: nextBeaconRow.latitude,
               longitude: nextBeaconRow.longitude,
+              altitude: nextBeaconRow.altitude ?? null,
             }
           : null,
+        finishedAt: null,
         isCompleted: nextStep >= orderLen,
+      },
+      error: null,
+    });
+  }
+
+  if (fnName === 'force_validate_arrival') {
+    const teamId = String(params.p_team_id || '');
+    const note =
+      typeof params.p_admin_note === 'string' && params.p_admin_note.trim()
+        ? params.p_admin_note.trim()
+        : 'Validation manuelle Arrivée (admin)';
+
+    const team = db.teams.find((t) => t.id === teamId);
+    if (!team) {
+      return Promise.resolve({
+        data: { status: 404, error: 'Équipe introuvable.' },
+        error: null,
+      });
+    }
+    if (team.finished_at) {
+      return Promise.resolve({
+        data: { status: 409, error: 'Cette équipe a déjà validé son Arrivée.' },
+        error: null,
+      });
+    }
+    const orderLen = team.beacon_order.length;
+    if (orderLen === 0) {
+      return Promise.resolve({
+        data: { status: 400, error: 'Aucun parcours attribué à cette équipe.' },
+        error: null,
+      });
+    }
+    if (db.scans.some((s) => s.team_id === team.id && s.is_arrival_scan)) {
+      return Promise.resolve({
+        data: { status: 409, error: "Un scan d'Arrivée existe déjà pour cette équipe." },
+        error: null,
+      });
+    }
+    const arrivalBeacon = db.beacons.find((b) => b.is_arrival);
+    if (!arrivalBeacon) {
+      return Promise.resolve({
+        data: {
+          status: 400,
+          code: 'no_arrival_beacon',
+          error:
+            "Aucune balise Arrivée (is_arrival = true) n'est configurée. Crée ou définis d'abord une balise Arrivée.",
+        },
+        error: null,
+      });
+    }
+
+    const nowIso = new Date().toISOString();
+    db.scans.push({
+      id: randomUUID(),
+      team_id: team.id,
+      beacon_id: arrivalBeacon.id,
+      step_number: null,
+      is_arrival_scan: true,
+      validated_by_admin: true,
+      admin_note: note,
+      scanned_at: nowIso,
+      server_received_at: nowIso,
+      scan_latitude: null,
+      scan_longitude: null,
+      scan_accuracy: null,
+      distance_meters: null,
+      gps_alert: false,
+      gps_alert_reason: null,
+    });
+    team.finished_at = nowIso;
+
+    return Promise.resolve({
+      data: {
+        status: 200,
+        success: true,
+        teamId: team.id,
+        teamName: team.name,
+        beaconName: arrivalBeacon.name,
+        finishedAt: nowIso,
+        stepNumber: team.current_step,
+        totalSteps: orderLen,
       },
       error: null,
     });
@@ -1278,6 +1546,7 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
     db.scans = [];
     for (const t of db.teams) {
       t.current_step = 0;
+      t.finished_at = null;
     }
     db.game_state[0] = {
       id: 1,
@@ -1312,6 +1581,7 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
     const before = db.scans.length;
     db.scans = db.scans.filter((s) => s.team_id !== teamId);
     team.current_step = 0;
+    team.finished_at = null;
     return Promise.resolve({
       data: {
         status: 200,
@@ -1329,6 +1599,24 @@ function executeMockRpc(fnName: string, params: GenericRow = {}): Promise<QueryR
     const team = db.teams.find((t) => t.id === teamId);
     if (!team) {
       return Promise.resolve({ data: { status: 404, error: 'Équipe introuvable.' }, error: null });
+    }
+    if (team.finished_at) {
+      const before = db.scans.length;
+      db.scans = db.scans.filter((s) => !(s.team_id === team.id && s.is_arrival_scan));
+      team.finished_at = null;
+      return Promise.resolve({
+        data: {
+          status: 200,
+          success: true,
+          teamId: team.id,
+          teamName: team.name,
+          revertedStep: null,
+          revertedArrival: true,
+          currentStep: team.current_step,
+          deletedScans: before - db.scans.length,
+        },
+        error: null,
+      });
     }
     if (team.current_step <= 0) {
       return Promise.resolve({
@@ -1453,6 +1741,8 @@ export function isSameOriginRequest(req: Request): boolean {
 export function getClientIp(req: Request): string {
   const vercelIp = req.headers.get('x-vercel-forwarded-for')?.split(',')[0]?.trim();
   if (vercelIp) return vercelIp;
+  const cfIp = req.headers.get('cf-connecting-ip')?.trim();
+  if (cfIp) return cfIp;
   const realIp = req.headers.get('x-real-ip')?.trim();
   if (realIp) return realIp;
   const forwarded = req.headers.get('x-forwarded-for');
@@ -1461,6 +1751,11 @@ export function getClientIp(req: Request): string {
     if (first) return first;
   }
   return 'unknown';
+}
+
+export function getResolvedClientIp(req: Request): string | null {
+  const ip = getClientIp(req);
+  return ip && ip !== 'unknown' ? ip : null;
 }
 
 function getRateLimitStore(): Map<string, RateLimitEntry> {
@@ -1510,18 +1805,28 @@ function getConfiguredAdminPassword(): string | null {
   return envPass ? envPass : null;
 }
 
-export function getAdminAuthStatus(): { configuredByEnv: boolean; needsSetup: boolean } {
+export function isAdminPasswordMissingInProduction(): boolean {
+  return process.env.NODE_ENV === 'production' && !getConfiguredAdminPassword();
+}
+
+export function getAdminAuthStatus(): {
+  configuredByEnv: boolean;
+  needsSetup: boolean;
+  missingInProd: boolean;
+} {
   const configuredByEnv = Boolean(getConfiguredAdminPassword());
   if (process.env.NODE_ENV === 'production') {
     return {
       configuredByEnv,
       needsSetup: false,
+      missingInProd: !configuredByEnv,
     };
   }
   const hasClaimed = Boolean(globalForServer.__rallyeClaimedAdminHash);
   return {
     configuredByEnv,
     needsSetup: !configuredByEnv && !hasClaimed,
+    missingInProd: false,
   };
 }
 
@@ -1536,17 +1841,29 @@ export function claimInitialAdminPassword(password: string): boolean {
   return true;
 }
 
-export function verifyAdminPassword(password: string): boolean {
-  if (!password) return false;
+export type AdminPasswordCheckResult =
+  | 'ok'
+  | 'invalid'
+  | 'missing_in_production'
+  | 'needs_setup';
+
+export function checkAdminPassword(password: string): AdminPasswordCheckResult {
   const envPass = getConfiguredAdminPassword();
   if (envPass) {
-    return safeEqualStrings(password, envPass);
+    return password && safeEqualStrings(password, envPass) ? 'ok' : 'invalid';
+  }
+  if (process.env.NODE_ENV === 'production') {
+    return 'missing_in_production';
   }
   const claimedHash = globalForServer.__rallyeClaimedAdminHash;
-  if (claimedHash) {
-    return verifyPassword(password, claimedHash);
+  if (!claimedHash) {
+    return 'needs_setup';
   }
-  return false;
+  return password && verifyPassword(password, claimedHash) ? 'ok' : 'invalid';
+}
+
+export function verifyAdminPassword(password: string): boolean {
+  return checkAdminPassword(password) === 'ok';
 }
 
 function getSessionSecret(): Buffer {

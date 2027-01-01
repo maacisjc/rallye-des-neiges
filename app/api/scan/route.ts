@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import {
   checkLoginRateLimit,
   getAuthenticatedTeamId,
-  getClientIp,
+  getResolvedClientIp,
   getServiceSupabase,
   isSameOriginRequest,
 } from '@/lib/server-supabase';
@@ -12,7 +12,9 @@ const UUID_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type RpcScanResult = {
-  status: number;
+  status: number | string;
+  code?: string;
+  retryAfterSec?: number;
   error?: string;
   requireAuth?: boolean;
   success?: boolean;
@@ -48,14 +50,18 @@ export async function POST(req: Request) {
       );
     }
 
-    // Rate-limit anti-spam / anti-DoS sur les scans (tolère largement la resynchro hors-ligne)
-    const ip = getClientIp(req);
-    const ipLimit = checkLoginRateLimit(`scan-ip:${ip}`, 40, 60 * 1000);
-    if (!ipLimit.allowed) {
-      return NextResponse.json(
-        { error: 'Trop de scans envoyés en peu de temps. Patiente quelques secondes.' },
-        { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } }
-      );
+    // Rate-limit anti-spam / anti-DoS sur les scans (tolère largement la resynchro hors-ligne).
+    // On n'applique le bucket IP que si une vraie IP est détectée pour éviter un bucket
+    // global partagé "unknown" qui pénaliserait toutes les équipes ensemble.
+    const ip = getResolvedClientIp(req);
+    if (ip) {
+      const ipLimit = checkLoginRateLimit(`scan-ip:${ip}`, 40, 60 * 1000);
+      if (!ipLimit.allowed) {
+        return NextResponse.json(
+          { error: 'Trop de scans envoyés en peu de temps. Patiente quelques secondes.' },
+          { status: 429, headers: { 'Retry-After': String(ipLimit.retryAfterSec) } }
+        );
+      }
     }
     const teamLimit = checkLoginRateLimit(`scan-team:${teamId}`, 20, 60 * 1000);
     if (!teamLimit.allowed) {
@@ -115,10 +121,29 @@ export async function POST(req: Request) {
     }
 
     const result = rpcData as RpcScanResult;
+    if (result.status === 'rate_limited' || result.code === 'rate_limited' || result.status === 429) {
+      const retryAfter =
+        typeof result.retryAfterSec === 'number' && Number.isFinite(result.retryAfterSec) && result.retryAfterSec > 0
+          ? Math.ceil(result.retryAfterSec)
+          : 3;
+      return NextResponse.json(
+        {
+          error:
+            result.error ||
+            'Scans trop rapprochés. Patiente quelques secondes avant de réessayer.',
+          code: 'rate_limited',
+        },
+        { status: 429, headers: { 'Retry-After': String(retryAfter) } }
+      );
+    }
     if (result.status && result.status !== 200) {
+      const httpStatus =
+        typeof result.status === 'number' && result.status >= 400 && result.status < 600
+          ? result.status
+          : 500;
       return NextResponse.json(
         { error: result.error || 'Validation refusée.', requireAuth: Boolean(result.requireAuth) },
-        { status: result.status }
+        { status: httpStatus }
       );
     }
 

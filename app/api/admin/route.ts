@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { jsonWithEtag } from '@/lib/http-cache';
 import {
   ADMIN_COOKIE_NAME,
+  checkAdminPassword,
   checkLoginRateLimit,
   claimInitialAdminPassword,
   createAdminSessionToken,
@@ -11,9 +12,9 @@ import {
   getSessionCookieOptions,
   hasValidAdminSessionCookie,
   isAdminAuthorized,
+  isAdminPasswordMissingInProduction,
   isSameOriginRequest,
   resetLoginRateLimit,
-  verifyAdminPassword,
 } from '@/lib/server-supabase';
 import {
   buildAvailableFlows,
@@ -510,6 +511,16 @@ export async function POST(req: Request) {
     const body = await req.json();
 
     if (body.action === 'setup') {
+      if (isAdminPasswordMissingInProduction()) {
+        return NextResponse.json(
+          {
+            error:
+              'Configuration admin manquante : la variable ADMIN_PASSWORD doit être définie en production.',
+          },
+          { status: 503 }
+        );
+      }
+
       const ip = getClientIp(req);
       const limit = checkLoginRateLimit(`admin:${ip}`, 8, 5 * 60 * 1000);
       if (!limit.allowed) {
@@ -550,6 +561,16 @@ export async function POST(req: Request) {
     }
 
     if (body.action === 'login') {
+      if (isAdminPasswordMissingInProduction()) {
+        return NextResponse.json(
+          {
+            error:
+              'Configuration admin manquante : la variable ADMIN_PASSWORD doit être définie en production.',
+          },
+          { status: 503 }
+        );
+      }
+
       const ip = getClientIp(req);
       const limit = checkLoginRateLimit(`admin:${ip}`, 8, 5 * 60 * 1000);
       if (!limit.allowed) {
@@ -559,22 +580,24 @@ export async function POST(req: Request) {
         );
       }
 
-      const authStatus = getAdminAuthStatus();
-      if (authStatus.needsSetup) {
+      const password = typeof body.password === 'string' ? body.password : '';
+      const passwordCheck = checkAdminPassword(password);
+      if (passwordCheck === 'missing_in_production') {
+        return NextResponse.json(
+          {
+            error:
+              'Configuration admin manquante : la variable ADMIN_PASSWORD doit être définie en production.',
+          },
+          { status: 503 }
+        );
+      }
+      if (passwordCheck === 'needs_setup') {
         return NextResponse.json(
           { error: 'Mot de passe admin non configuré.', needsSetup: true },
           { status: 401 }
         );
       }
-      if (!authStatus.configuredByEnv && process.env.NODE_ENV === 'production') {
-        return NextResponse.json(
-          { error: 'ADMIN_PASSWORD non configuré dans les variables d’environnement.' },
-          { status: 500 }
-        );
-      }
-
-      const password = typeof body.password === 'string' ? body.password : '';
-      if (!verifyAdminPassword(password)) {
+      if (passwordCheck !== 'ok') {
         return NextResponse.json({ error: 'Mot de passe admin incorrect.' }, { status: 401 });
       }
 
@@ -1123,12 +1146,23 @@ export async function POST(req: Request) {
         courseBeacons.map((b) => b.id)
       );
 
-      const { error: updErr } = await supabase
+      // Garde atomique anti-race condition : n'assigne le parcours que si
+      // beacon_order est encore vide ('{}') et finished_at est NULL au moment de l'UPDATE.
+      const { data: updatedRows, error: updErr } = await supabase
         .from('teams')
         .update({ beacon_order: bestFlow.beaconOrder, current_step: 0 })
-        .eq('id', targetTeam.id);
+        .eq('id', targetTeam.id)
+        .eq('beacon_order', '{}')
+        .is('finished_at', null)
+        .select('id');
 
       if (updErr) throw updErr;
+      if (!updatedRows || updatedRows.length === 0) {
+        return NextResponse.json(
+          { error: 'Cette équipe possède déjà un parcours ou a déjà validé son Arrivée.' },
+          { status: 409 }
+        );
+      }
 
       return NextResponse.json({
         success: true,
@@ -1233,9 +1267,13 @@ export async function POST(req: Request) {
         totalSteps?: number;
       };
       if (result.status && result.status !== 200) {
+        const status =
+          typeof result.status === 'number' && result.status >= 400 && result.status < 600
+            ? result.status
+            : 500;
         return NextResponse.json(
           { error: result.error || "Validation manuelle de l'Arrivée refusée." },
-          { status: result.status }
+          { status }
         );
       }
 
@@ -1743,10 +1781,11 @@ export async function PATCH(req: Request) {
       }
       if (typeof body.isStartPoint === 'boolean') {
         if (body.isStartPoint) {
-          const { data: starts } = await supabase
+          const { data: starts, error: startsErr } = await supabase
             .from('beacons')
             .select('id')
             .eq('is_start_point', true);
+          if (startsErr) throw startsErr;
           const otherStarts = (starts || []).filter((r) => r.id !== id);
           if (otherStarts.length >= 4) {
             return NextResponse.json(
@@ -1759,9 +1798,10 @@ export async function PATCH(req: Request) {
       }
       if (typeof body.isArrival === 'boolean') {
         if (body.isArrival) {
-          const { data: allTeams } = await supabase
+          const { data: allTeams, error: teamsErr } = await supabase
             .from('teams')
             .select('id, beacon_order');
+          if (teamsErr) throw teamsErr;
           const usedInRoute = (allTeams || []).some(
             (t) => Array.isArray(t.beacon_order) && (t.beacon_order as string[]).includes(id)
           );
@@ -1769,7 +1809,7 @@ export async function PATCH(req: Request) {
             return NextResponse.json(
               {
                 error:
-                  'Cette balise est déjà incluse dans un parcours attribué. Régénère les parcours ou crée une balise Arrivée dédiée.',
+                  "Impossible de définir cette balise comme Arrivée : elle fait partie du parcours d'une ou plusieurs équipes. Réinitialisez d'abord les parcours.",
               },
               { status: 409 }
             );
@@ -1778,6 +1818,13 @@ export async function PATCH(req: Request) {
           updates.loop_order = null;
         }
         updates.is_arrival = body.isArrival;
+      }
+
+      if (Object.keys(updates).length === 0) {
+        return NextResponse.json(
+          { error: 'Aucun champ modifiable fourni.' },
+          { status: 400 }
+        );
       }
 
       const { data: beacon, error } = await supabase
@@ -1836,8 +1883,14 @@ export async function PATCH(req: Request) {
 
     if (body.action === 'update_clue') {
       const id = typeof body.id === 'string' ? body.id.trim() : '';
+      if (!id || !UUID_REGEX.test(id)) {
+        return NextResponse.json(
+          { error: "ID d'indice invalide." },
+          { status: 400 }
+        );
+      }
       const content = typeof body.content === 'string' ? body.content.trim() : '';
-      if (!id || !UUID_REGEX.test(id) || !content || content.length > 600) {
+      if (!content || content.length > 600) {
         return NextResponse.json(
           { error: "Texte d'indice invalide (600 caractères max)." },
           { status: 400 }
@@ -1870,8 +1923,9 @@ export async function PATCH(req: Request) {
     }
 
     if (body.action === 'reorder_clue') {
-      const { id, direction } = body;
-      if (!id || (direction !== 'up' && direction !== 'down')) {
+      const id = typeof body.id === 'string' ? body.id.trim() : '';
+      const direction = body.direction;
+      if (!id || !UUID_REGEX.test(id) || (direction !== 'up' && direction !== 'down')) {
         return NextResponse.json(
           { error: 'Paramètres de réordonnancement invalides.' },
           { status: 400 }

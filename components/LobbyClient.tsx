@@ -69,7 +69,7 @@ const LobbyCountdownCard = memo(function LobbyCountdownCard({
   const countdownReachedZero = remainingMs === null || remainingMs <= 0;
 
   return (
-    <section className="bg-[#FF3B00] text-white border-2 border-[#0E0E0E] rounded-sm shadow-[4px_4px_0px_#0E0E0E] overflow-hidden">
+    <section className="bg-[#C42900] text-white border-2 border-[#0E0E0E] rounded-sm shadow-[4px_4px_0px_#0E0E0E] overflow-hidden">
       <div className="px-4 py-2.5 flex items-center justify-between gap-2 text-xs font-mono font-bold tracking-widest uppercase border-b border-white/25">
         <span>TOP DÉPART INDICATIF</span>
         {plannedStartTime && (
@@ -168,7 +168,7 @@ export default function LobbyClient() {
       }
 
       const manual = options?.manual ?? false;
-      const shouldCheckTeam = options?.checkTeam ?? (!teamVerifiedRef.current || manual);
+      const shouldCheckTeam = Boolean(options?.checkTeam) || manual || !teamVerifiedRef.current;
       if (manual) setRefreshing(true);
 
       const task = (async () => {
@@ -487,7 +487,7 @@ export default function LobbyClient() {
           >
             <div className="h-1.5 mirus-hazard" aria-hidden="true" />
             <div className="p-3.5 flex items-start gap-2.5 text-sm font-semibold">
-              <span className="px-1.5 py-0.5 bg-[#FF3B00] text-white font-mono text-[11px] font-black uppercase shrink-0 mt-0.5">
+              <span className="px-1.5 py-0.5 bg-[#C42900] text-white font-mono text-[11px] font-black uppercase shrink-0 mt-0.5">
                 INFO
               </span>
               <p className="leading-snug text-white/95">{settings.broadcast_message}</p>
@@ -553,7 +553,7 @@ export default function LobbyClient() {
                     <span className="truncate flex items-center gap-2.5">
                       <span
                         className={`font-mono text-xs tabular-nums ${
-                          isOwnTeam ? 'text-[#FF3B00] font-black' : 'text-[#6B6A66]'
+                          isOwnTeam ? 'text-[#C42900] font-black' : 'text-[#6B6A66]'
                         }`}
                       >
                         {String(idx + 1).padStart(2, '0')}
@@ -561,7 +561,7 @@ export default function LobbyClient() {
                       <span className="truncate">{name}</span>
                     </span>
                     {isOwnTeam ? (
-                      <span className="px-1.5 py-0.5 bg-[#FF3B00] text-white font-mono text-[10px] uppercase tracking-wider font-bold shrink-0 rounded-[2px]">
+                      <span className="px-1.5 py-0.5 bg-[#C42900] text-white font-mono text-[10px] uppercase tracking-wider font-bold shrink-0 rounded-[2px]">
                         TON ÉQUIPE
                       </span>
                     ) : (
